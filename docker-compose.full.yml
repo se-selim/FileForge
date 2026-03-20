@@ -17,6 +17,14 @@ services:
       - CLEANUP_TTL_HOURS=${CLEANUP_TTL_HOURS:-24}
       - CLEANUP_INTERVAL_MINUTES=${CLEANUP_INTERVAL_MINUTES:-30}
       - WORKER_COUNT=${WORKER_COUNT:-2}
+      # Translation — argostranslate packages land inside the ocr-data volume
+      # so downloads persist across container restarts automatically.
+      - TRANSLATE_ENGINE=${TRANSLATE_ENGINE:-argos}
+      - ARGOS_PACKAGES_DIR=/app/data/argos-packages
+      # AWS Translate (only required when TRANSLATE_ENGINE=aws)
+      - AWS_TRANSLATE_ACCESS_KEY=${AWS_TRANSLATE_ACCESS_KEY:-}
+      - AWS_TRANSLATE_SECRET_KEY=${AWS_TRANSLATE_SECRET_KEY:-}
+      - AWS_TRANSLATE_REGION=${AWS_TRANSLATE_REGION:-us-east-1}
     deploy:
       resources:
         limits:

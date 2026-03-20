@@ -59,6 +59,14 @@ services:
       - OCR_CACHE_MAX_FILE_ENTRIES=${OCR_CACHE_MAX_FILE_ENTRIES:-500}
       - OCR_CACHE_MAX_PAGE_ENTRIES=${OCR_CACHE_MAX_PAGE_ENTRIES:-10000}
       - TIKA_SERVER_URL=http://tika:9998
+      # Translation — argostranslate packages land inside the fileforge-data volume
+      # so downloads persist across container restarts automatically.
+      - TRANSLATE_ENGINE=${TRANSLATE_ENGINE:-argos}
+      - ARGOS_PACKAGES_DIR=/app/data/argos-packages
+      # AWS Translate (only required when TRANSLATE_ENGINE=aws)
+      - AWS_TRANSLATE_ACCESS_KEY=${AWS_TRANSLATE_ACCESS_KEY:-}
+      - AWS_TRANSLATE_SECRET_KEY=${AWS_TRANSLATE_SECRET_KEY:-}
+      - AWS_TRANSLATE_REGION=${AWS_TRANSLATE_REGION:-us-east-1}
     deploy:
       resources:
         limits:

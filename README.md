@@ -41,6 +41,15 @@ Full-featured Flask application for document text extraction, image conversion, 
 - **Bitrate control**: 128, 192, 256, 320 kbps for lossy formats
 - Multiple file upload with individual download links
 
+### Translator
+- Translate documents and pasted text between 30+ languages
+- **Free offline engine**: argostranslate (local ML models, no internet required after install)
+- **Cloud engine**: AWS Translate (IAM credentials configured server-side via `.env`)
+- Input: upload a file (PDF, DOCX, TXT) **or** paste text directly
+- Source language auto-detection (AWS engine) or manual selection
+- Download translated result as a plain-text file
+- Pre-download language models with `python scripts/warm_translate.py`
+
 ### Video Converter
 - **30+ video format support** via FFmpeg
 - **Input formats**: MKV, MP4, WebM, AVI, WMV, MOV, GIF, MTS, FLV, and more
@@ -175,6 +184,11 @@ docker stop fileforge && docker rm fileforge
 | `OCR_CACHE_ENABLED` | `1` | Set to `0` to disable the OCR result cache |
 | `OCR_CACHE_MAX_FILE_ENTRIES` | `500` | Max cached Tika file results |
 | `OCR_CACHE_MAX_PAGE_ENTRIES` | `10000` | Max cached per-page OCR results |
+| `TRANSLATE_ENGINE` | `argos` | Translation backend: `argos` (offline) or `aws` |
+| `ARGOS_PACKAGES_DIR` | `data/argos-packages` | Where argostranslate stores language models (persisted in the data volume) |
+| `AWS_TRANSLATE_ACCESS_KEY` | — | AWS IAM access key (required when `TRANSLATE_ENGINE=aws`) |
+| `AWS_TRANSLATE_SECRET_KEY` | — | AWS IAM secret key (required when `TRANSLATE_ENGINE=aws`) |
+| `AWS_TRANSLATE_REGION` | `us-east-1` | AWS region for the Translate service |
 
 ### Data persistence
 
@@ -183,6 +197,7 @@ All compose files use a named volume to persist:
 - Conversion results — `/app/data/results`
 - SQLite job database — `/app/data/jobs.db`
 - OCR result cache — `/app/data/ocr_cache.db`
+- argostranslate language models — `/app/data/argos-packages`
 
 ---
 
@@ -288,6 +303,19 @@ All configuration is done via environment variables. Copy `.env.example` to `.en
 5. Click "CONVERT"
 6. Download converted video files
 
+### Translate Tab
+1. Click "Translate" tab
+2. Choose input method:
+   - **Upload File**: PDF, DOCX, TXT, or Markdown
+   - **Paste Text**: type or paste text directly
+3. Select source language (or "Auto Detect" with the AWS engine)
+4. Select target language
+5. Select engine: **Free Offline** (argostranslate) or **AWS Translate**
+6. Click "TRANSLATE"
+7. Download the translated TXT file
+
+> **Note**: The free offline engine downloads ~100 MB per language pair on first use and caches them in the data volume. Pre-download common pairs with `python scripts/warm_translate.py`.
+
 ## Supported Formats
 
 ### Image Formats
@@ -355,7 +383,7 @@ Content-Type: multipart/form-data
 | Field | Type | Description |
 |-------|------|-------------|
 | `file` | File | The file to process (required) |
-| `job_type` | String | `ocr`, `image`, `document`, `audio`, or `video` (default: `ocr`) |
+| `job_type` | String | `ocr`, `image`, `document`, `audio`, `video`, or `translate` (default: `ocr`) |
 
 **OCR Options (`job_type=ocr`):**
 | Field | Type | Description |
@@ -392,6 +420,15 @@ Content-Type: multipart/form-data
 |-------|------|-------------|
 | `output_format` | String | `mp4`, `webm`, `avi`, `mkv`, `mov`, `gif`, `wmv`, or `flv` (default: `mp4`) |
 | `quality` | String | `low`, `medium`, or `high` (default: `medium`) |
+
+**Translate Options (`job_type=translate`):**
+| Field | Type | Description |
+|-------|------|-------------|
+| `file` | File | Document to translate (PDF, DOCX, TXT, MD) — omit when using `text` field |
+| `text` | String | Plain text to translate (alternative to file upload) |
+| `source_lang` | String | ISO 639-1 source language code, or `auto` for auto-detect (AWS only) |
+| `target_lang` | String | ISO 639-1 target language code (required) |
+| `engine` | String | `argos` (offline, default) or `aws` |
 
 **Response:**
 ```json
@@ -436,8 +473,9 @@ GET /api/jobs/<job_id>/download/json     # Full result JSON
 GET /api/jobs/<job_id>/download/pdf      # OCR'd PDF
 GET /api/jobs/<job_id>/download/image    # Converted image
 GET /api/jobs/<job_id>/download/document # Converted document
-GET /api/jobs/<job_id>/download/audio    # Converted audio
-GET /api/jobs/<job_id>/download/video    # Converted video
+GET /api/jobs/<job_id>/download/audio      # Converted audio
+GET /api/jobs/<job_id>/download/video      # Converted video
+GET /api/jobs/<job_id>/download/translated # Translated TXT
 ```
 
 ## Dependencies
@@ -451,6 +489,8 @@ GET /api/jobs/<job_id>/download/video    # Converted video
 - **Wand**: ImageMagick Python bindings
 - **pypandoc**: Pandoc Python bindings for document conversion
 - **pydub**: FFmpeg Python bindings for audio conversion
+- **argostranslate**: Offline machine-translation library (free engine)
+- **boto3**: AWS SDK for Python (AWS Translate engine)
 
 ## License
 

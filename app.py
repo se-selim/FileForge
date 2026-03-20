@@ -28,6 +28,7 @@ from ocr_engine.jobs import JobStore
 from ocr_engine.pdf_pipeline import process_pdf_job
 from ocr_engine.pipeline import process_job
 from ocr_engine.storage import ensure_dirs
+from ocr_engine.translate_pipeline import process_translate_job
 from ocr_engine.video_pipeline import process_video_job
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,10 @@ def create_app():
                     temp_paths.append(tmp)
                     decrypted.append(tmp)
                 pipeline_fn(job_id, decrypted, options, settings, job_store, **extra)
+            elif file_path_or_paths is None:
+                # No input file (e.g. pasted-text translate job) — run pipeline
+                # directly; output files will be encrypted below.
+                pipeline_fn(job_id, None, options, settings, job_store, **extra)
             else:
                 ext = os.path.splitext(file_path_or_paths)[1]
                 tmp = decrypt_to_tempfile(file_path_or_paths, enc_key, suffix=ext)
@@ -298,6 +303,11 @@ def create_app():
         ".vob", ".m4v", ".3gp", ".3g2", ".mxf", ".ogv", ".rm",
         ".rmvb", ".h264", ".divx", ".swf", ".amv", ".asf", ".nut",
     }
+    # Translate job: text-bearing file types (Tika or plain read)
+    translate_ext = {
+        ".txt", ".md", ".rst", ".html", ".htm", ".pdf",
+        ".docx", ".odt", ".rtf", ".epub", ".csv", ".tsv",
+    }
 
     @app.route("/")
     def index():
@@ -323,6 +333,84 @@ def create_app():
     @app.route("/api/jobs", methods=["POST"])
     @limiter.limit("20/minute")
     def create_job():
+        job_type = request.form.get("job_type", "ocr")
+
+        # ── Translate jobs may have no file (pasted text only) ─────────────
+        if job_type == "translate":
+            pasted_text = request.form.get("text", "").strip()
+            has_file = "file" in request.files and request.files["file"].filename != ""
+            if not has_file and not pasted_text:
+                return jsonify({"error": "a file or pasted text is required"}), 400
+
+            job_id = str(uuid.uuid4())
+            upload_path = None
+            filename = "pasted_text.txt"
+
+            # Store enc_key for ALL translate jobs (file upload or pasted text)
+            # so output files are always encrypted when the session has a key.
+            enc_key = _get_encryption_key()
+            if enc_key:
+                key_store.store(job_id, enc_key)
+
+            if has_file:
+                file = request.files["file"]
+                max_bytes = settings.max_file_mb * 1024 * 1024
+                file.seek(0, os.SEEK_END)
+                if file.tell() > max_bytes:
+                    return jsonify({"error": f"file exceeds {settings.max_file_mb} MB"}), 400
+                file.seek(0)
+                filename = secure_filename(file.filename)
+                ext = os.path.splitext(filename)[1].lower()
+                if ext not in translate_ext:
+                    return jsonify({"error": "unsupported file type for translation"}), 400
+                upload_path = os.path.join(settings.upload_dir, f"{job_id}-{filename}")
+                file.save(upload_path)
+                if not _validate_magic(upload_path, ext):
+                    os.remove(upload_path)
+                    return jsonify({"error": "file content does not match its extension"}), 400
+                if enc_key:
+                    encrypt_file(upload_path, enc_key)
+
+            # Validate language codes (basic allowlist)
+            from ocr_engine.translate import SUPPORTED_LANGS
+            source_lang = request.form.get("source_lang", "auto")
+            target_lang = request.form.get("target_lang", "en")
+            if source_lang != "auto" and source_lang not in SUPPORTED_LANGS:
+                return jsonify({"error": f"unsupported source language: {source_lang}"}), 400
+            if target_lang not in SUPPORTED_LANGS or target_lang == "auto":
+                return jsonify({"error": f"unsupported target language: {target_lang}"}), 400
+
+            options = {
+                "job_type": "translate",
+                "source_lang": source_lang,
+                "target_lang": target_lang,
+                "engine": request.form.get("engine", settings.translate_engine),
+                "original_filename": filename,
+                "text": pasted_text if not has_file else "",
+            }
+            access_token = job_store.create_job(job_id, filename, options)
+            executor.submit(
+                _run_encrypted_pipeline,
+                process_translate_job,
+                job_id,
+                upload_path,
+                options,
+                settings,
+                job_store,
+            )
+
+            if "my_jobs" not in session:
+                session["my_jobs"] = []
+            session["my_jobs"].append({"job_id": job_id, "token": access_token})
+            session.modified = True
+
+            return jsonify({
+                "job_id": job_id,
+                "access_token": access_token,
+                "status": "queued",
+                "result_url": url_for("get_job_result", job_id=job_id, token=access_token),
+            })
+
         if "file" not in request.files:
             return jsonify({"error": "file is required"}), 400
         file = request.files["file"]
@@ -756,6 +844,17 @@ def create_app():
             original_name = os.path.splitext(job.get("filename", job_id))[0]
             download_name = f"{original_name}_converted.{output_format}"
             return _send_encrypted_file(video_path, download_name, job_id)
+
+        if fmt == "translated":
+            options = job.get("options", {})
+            if options.get("job_type") != "translate":
+                return jsonify({"error": "not a translation job"}), 400
+            text_path = job.get("text_path")
+            if not text_path or not os.path.exists(text_path):
+                return jsonify({"error": "translated file not available"}), 404
+            original_name = os.path.splitext(job.get("filename", job_id))[0]
+            download_name = f"{original_name}_translated.txt"
+            return _send_encrypted_file(text_path, download_name, job_id)
 
         return jsonify({"error": "unsupported format"}), 400
 

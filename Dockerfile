@@ -25,6 +25,11 @@ ENV MAX_FILE_MB=50
 # Cleanup
 ENV CLEANUP_TTL_HOURS=24
 ENV CLEANUP_INTERVAL_MINUTES=30
+# Translation
+ENV TRANSLATE_ENGINE=argos
+# argostranslate packages are stored under /app/data which is a Docker volume,
+# so downloaded language pairs persist across container restarts automatically.
+ENV ARGOS_PACKAGES_DIR=/app/data/argos-packages
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \

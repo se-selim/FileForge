@@ -31,3 +31,8 @@ def audio_result_path(result_dir, job_id, output_format):
 def video_result_path(result_dir, job_id, output_format):
     """Generate path for converted video output."""
     return os.path.join(result_dir, f"{job_id}_video.{output_format}")
+
+
+def translate_result_path(result_dir, job_id):
+    """Generate path for translated text output."""
+    return os.path.join(result_dir, f"{job_id}_translated.txt")

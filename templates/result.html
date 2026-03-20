@@ -75,6 +75,10 @@
                     <a class="primary btn" href="/api/jobs/{{ job.id }}/download/pdf?token={{ token }}" data-filename="{{ base }}_result.pdf">Download PDF</a>
                     <a class="ghost btn" href="/api/jobs/{{ job.id }}/download/json?token={{ token }}" data-filename="{{ base }}.json">Download JSON (Metadata)</a>
 
+                {% elif job_type == 'translate' %}
+                    <a class="primary btn" href="/api/jobs/{{ job.id }}/download/translated?token={{ token }}" data-filename="{{ base }}_translated.txt">Download Translated TXT</a>
+                    <a class="ghost btn" href="/api/jobs/{{ job.id }}/download/json?token={{ token }}" data-filename="{{ base }}.json">Download JSON (Metadata)</a>
+
                 {% else %}
                     {# OCR job - show TXT, JSON, PDF #}
                     <a class="primary btn" href="/api/jobs/{{ job.id }}/download/txt?token={{ token }}" data-filename="{{ base }}_OCR.txt">Download TXT</a>

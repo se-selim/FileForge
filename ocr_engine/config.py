@@ -27,3 +27,12 @@ class Settings:
         self.ocr_cache_max_page_entries = int(os.environ.get("OCR_CACHE_MAX_PAGE_ENTRIES", "10000"))
         # DEPRECATED: No longer used - mode selection is explicit (text/ocr/both)
         self.ocr_text_threshold = int(os.environ.get("OCR_TEXT_THRESHOLD", "50"))
+        # Translation settings
+        self.translate_engine = os.environ.get("TRANSLATE_ENGINE", "argos").strip().lower()
+        self.aws_translate_access_key = os.environ.get("AWS_TRANSLATE_ACCESS_KEY", "")
+        self.aws_translate_secret_key = os.environ.get("AWS_TRANSLATE_SECRET_KEY", "")
+        self.aws_translate_region = os.environ.get("AWS_TRANSLATE_REGION", "us-east-1")
+        self.argos_packages_dir = os.environ.get(
+            "ARGOS_PACKAGES_DIR",
+            os.path.join(self.data_dir, "argos-packages"),
+        )

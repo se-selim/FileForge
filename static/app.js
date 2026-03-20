@@ -108,28 +108,40 @@ const streamJob = (jobId, token, onUpdate) => {
 // ============================================
 const tabs = document.querySelectorAll(".tab[data-tab]");
 const tabPanels = document.querySelectorAll(".tab-panel");
+const tabMobileSelect = document.getElementById("tabMobileSelect");
+
+function switchTab(tabName) {
+  tabs.forEach((t) => {
+    t.classList.remove("active");
+    t.setAttribute("aria-selected", "false");
+  });
+  tabPanels.forEach((p) => p.classList.remove("active"));
+
+  const matchingTab = document.querySelector(`.tab[data-tab="${tabName}"]`);
+  if (matchingTab) {
+    matchingTab.classList.add("active");
+    matchingTab.setAttribute("aria-selected", "true");
+  }
+  const panel = document.getElementById(tabName + "-panel");
+  if (panel) panel.classList.add("active");
+
+  if (tabMobileSelect && tabMobileSelect.value !== tabName) {
+    tabMobileSelect.value = tabName;
+  }
+}
 
 tabs.forEach((tab) => {
   tab.addEventListener("click", () => {
     if (tab.getAttribute("aria-disabled") === "true") return;
-
-    tabs.forEach((t) => {
-      t.classList.remove("active");
-      t.setAttribute("aria-selected", "false");
-    });
-    tabPanels.forEach((p) => {
-      p.classList.remove("active");
-    });
-
-    tab.classList.add("active");
-    tab.setAttribute("aria-selected", "true");
-    const panelId = tab.dataset.tab + "-panel";
-    const panel = document.getElementById(panelId);
-    if (panel) {
-      panel.classList.add("active");
-    }
+    switchTab(tab.dataset.tab);
   });
 });
+
+if (tabMobileSelect) {
+  tabMobileSelect.addEventListener("change", () => {
+    switchTab(tabMobileSelect.value);
+  });
+}
 
 // ============================================
 // OCR Tab Elements & State
@@ -1516,6 +1528,10 @@ const selectPdfTool = (tool) => {
     btn.classList.toggle("active", btn.dataset.tool === tool);
   });
 
+  // Sync mobile select
+  const _pdfMobSel = document.getElementById("pdfToolMobileSelect");
+  if (_pdfMobSel && _pdfMobSel.value !== tool) _pdfMobSel.value = tool;
+
   // Update hidden mode input
   if (pdfModeInput) pdfModeInput.value = tool;
 
@@ -1556,6 +1572,11 @@ const selectPdfTool = (tool) => {
 // Attach tool selector event listeners
 pdfToolGrid?.querySelectorAll(".pdf-tool-btn").forEach((btn) => {
   btn.addEventListener("click", () => selectPdfTool(btn.dataset.tool));
+});
+
+// Mobile PDF tool select
+document.getElementById("pdfToolMobileSelect")?.addEventListener("change", (e) => {
+  selectPdfTool(e.target.value);
 });
 
 const setPdfStatus = (message) => {
@@ -1719,6 +1740,208 @@ pdfUploadForm?.addEventListener("submit", async (event) => {
 });
 
 // ============================================
+// Translate Tab Elements & State
+// ============================================
+const translateForm = document.getElementById("translateForm");
+const translateDropzone = document.getElementById("translateDropzone");
+const translateFileInput = document.getElementById("translateFileInput");
+const translateFileList = document.getElementById("translateFileList");
+const translateStatusMessage = document.getElementById("translateStatusMessage");
+const translateResultFilename = document.getElementById("translateResultFilename");
+const translateResultStatus = document.getElementById("translateResultStatus");
+const translateProgressFill = document.getElementById("translateProgressFill");
+const translateProgressPercent = document.getElementById("translateProgressPercent");
+const translateResultText = document.getElementById("translateResultText");
+const downloadTranslated = document.getElementById("downloadTranslated");
+const downloadTranslateJson = document.getElementById("downloadTranslateJson");
+const copyTranslated = document.getElementById("copyTranslated");
+const translateDropzoneWrap = document.getElementById("translateDropzoneWrap");
+const translateTextareaWrap = document.getElementById("translateTextareaWrap");
+const translateSourceText = document.getElementById("translateSourceText");
+
+let selectedTranslateFile = null;
+
+// ============================================
+// Translate Tab Functions
+// ============================================
+const setTranslateStatus = (message) => {
+  if (translateStatusMessage) translateStatusMessage.textContent = message;
+};
+
+const setTranslateResultMeta = (name, status) => {
+  if (translateResultFilename) translateResultFilename.textContent = name;
+  if (translateResultStatus) translateResultStatus.textContent = status;
+};
+
+const setTranslateProgress = (value) => {
+  const safeValue = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0;
+  if (translateProgressFill) translateProgressFill.style.width = `${safeValue}%`;
+  if (translateProgressPercent) translateProgressPercent.textContent = `${Math.round(safeValue)}%`;
+};
+
+const setTranslateActions = (jobId, accessToken, ready) => {
+  if (downloadTranslated) {
+    downloadTranslated.href = ready ? `/api/jobs/${jobId}/download/translated?token=${encodeURIComponent(accessToken)}` : "#";
+    downloadTranslated.setAttribute("aria-disabled", ready ? "false" : "true");
+    downloadTranslated.dataset.filename = ready ? `translated.txt` : "";
+  }
+  if (downloadTranslateJson) {
+    downloadTranslateJson.href = ready ? `/api/jobs/${jobId}/download/json?token=${encodeURIComponent(accessToken)}` : "#";
+    downloadTranslateJson.setAttribute("aria-disabled", ready ? "false" : "true");
+    downloadTranslateJson.dataset.filename = ready ? `translate_result.json` : "";
+  }
+  if (copyTranslated) {
+    copyTranslated.disabled = !ready;
+    copyTranslated.setAttribute("aria-disabled", ready ? "false" : "true");
+  }
+};
+
+const pollTranslateJob = (jobId, accessToken) => {
+  streamJob(jobId, accessToken, async (job) => {
+    const progress = typeof job.progress === "number" ? Math.min(100, Math.max(0, job.progress)) : 0;
+    setTranslateProgress(progress);
+
+    if (job.status === "completed") {
+      setTranslateStatus("Translation complete!");
+      setTranslateResultMeta("Done", "Completed");
+      setTranslateProgress(100);
+      setTranslateActions(jobId, accessToken, true);
+      // Fetch and display the translated text
+      try {
+        const ek = await encryptionKeyPromise;
+        const resp = await fetch(`/api/jobs/${jobId}/result?token=${encodeURIComponent(accessToken)}`, {
+          headers: encKeyHeaders(ek),
+        });
+        const result = await resp.json();
+        if (translateResultText) {
+          translateResultText.value = result.final_text || "Translation complete. Download the file to view.";
+        }
+      } catch {
+        if (translateResultText) translateResultText.value = "Translation complete. Download the file to view.";
+      }
+    } else if (job.status === "failed") {
+      setTranslateStatus(`Failed: ${job.error || "unknown error"}`);
+      setTranslateResultMeta("Failed", "Error");
+      setTranslateProgress(100);
+    } else {
+      setTranslateStatus(`Translating... ${progress}%`);
+      setTranslateResultMeta("Processing...", "Running");
+    }
+  });
+};
+
+const submitTranslate = async () => {
+  const inputMethod = translateForm?.querySelector("input[name='translate_input_method']:checked")?.value || "file";
+  const pastedText = translateSourceText?.value?.trim() || "";
+
+  if (inputMethod === "file" && !selectedTranslateFile) {
+    setTranslateStatus("Please choose a file first.");
+    return;
+  }
+  if (inputMethod === "text" && !pastedText) {
+    setTranslateStatus("Please paste some text first.");
+    return;
+  }
+
+  setTranslateProgress(0);
+  setTranslateStatus("Uploading...");
+  setTranslateResultMeta("Uploading...", "Starting");
+  setTranslateActions(null, null, false);
+  if (translateResultText) translateResultText.value = "";
+
+  const formData = new FormData();
+  formData.set("job_type", "translate");
+  formData.set("source_lang", document.getElementById("translateSourceLang")?.value || "auto");
+  formData.set("target_lang", document.getElementById("translateTargetLang")?.value || "en");
+  formData.set("engine", translateForm?.querySelector("input[name='engine']:checked")?.value || "argos");
+
+  if (inputMethod === "file" && selectedTranslateFile) {
+    formData.set("file", selectedTranslateFile);
+  } else {
+    formData.set("text", pastedText);
+  }
+
+  try {
+    const encKey = await encryptionKeyPromise;
+    const response = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "X-CSRFToken": csrfToken, ...encKeyHeaders(encKey) },
+      body: formData,
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      setTranslateStatus(`Error: ${payload.error || "Upload failed"}`);
+      setTranslateResultMeta("Failed", "Error");
+      return;
+    }
+
+    const name = inputMethod === "file" ? (selectedTranslateFile?.name || "input") : "pasted text";
+    setTranslateStatus("Processing...");
+    setTranslateResultMeta(name, "Running");
+    pollTranslateJob(payload.job_id, payload.access_token);
+  } catch (err) {
+    setTranslateStatus(`Error: ${err.message}`);
+    setTranslateResultMeta("Failed", "Error");
+  }
+};
+
+// ============================================
+// Translate Tab Event Listeners
+// ============================================
+
+// Input method toggle: show/hide dropzone vs textarea
+translateForm?.querySelectorAll("input[name='translate_input_method']").forEach((radio) => {
+  radio.addEventListener("change", () => {
+    const isFile = radio.value === "file";
+    if (translateDropzoneWrap) translateDropzoneWrap.style.display = isFile ? "" : "none";
+    if (translateTextareaWrap) translateTextareaWrap.style.display = isFile ? "none" : "";
+  });
+});
+
+translateDropzone?.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  translateDropzone.classList.add("is-dragging");
+});
+
+translateDropzone?.addEventListener("dragleave", () => {
+  translateDropzone.classList.remove("is-dragging");
+});
+
+translateDropzone?.addEventListener("drop", (event) => {
+  event.preventDefault();
+  translateDropzone.classList.remove("is-dragging");
+  const files = event.dataTransfer.files;
+  if (files && files.length > 0) {
+    selectedTranslateFile = files[0];
+    if (translateFileList) {
+      translateFileList.innerHTML = `<div class="file-pill"><span>${selectedTranslateFile.name}</span><span class="file-status">${Math.ceil(selectedTranslateFile.size / 1024)} KB</span></div>`;
+    }
+  }
+});
+
+translateFileInput?.addEventListener("change", (event) => {
+  if (event.target.files && event.target.files.length > 0) {
+    selectedTranslateFile = event.target.files[0];
+    if (translateFileList) {
+      translateFileList.innerHTML = `<div class="file-pill"><span>${selectedTranslateFile.name}</span><span class="file-status">${Math.ceil(selectedTranslateFile.size / 1024)} KB</span></div>`;
+    }
+  }
+  event.target.value = "";
+});
+
+translateForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await submitTranslate();
+});
+
+copyTranslated?.addEventListener("click", async () => {
+  if (!translateResultText?.value) return;
+  await navigator.clipboard.writeText(translateResultText.value);
+  setTranslateStatus("Copied translated text.");
+});
+
+// ============================================
 // Dark Mode Toggle
 // ============================================
 const themeToggle = document.getElementById("themeToggle");
@@ -1759,6 +1982,52 @@ document.addEventListener("click", (event) => {
     mobileMenuToggle?.classList.remove("active");
     mainNav?.classList.remove("active");
   }
+});
+
+// ============================================
+// Mobile pill-row → select auto-generation
+// ============================================
+// For every .pill-row containing radio inputs, auto-create a .pill-row-mobile-select
+// that is shown on mobile and hidden on desktop (see CSS). The select and radios
+// stay in sync bidirectionally.
+document.querySelectorAll(".pill-row").forEach((pillRow) => {
+  const radios = Array.from(pillRow.querySelectorAll("input[type='radio']"));
+  if (radios.length === 0) return;
+
+  const sel = document.createElement("select");
+  sel.className = "pill-row-mobile-select";
+  const labelEl = pillRow.closest(".field-group")?.querySelector(".group-label");
+  sel.setAttribute("aria-label", labelEl?.textContent?.trim() || radios[0].name);
+
+  radios.forEach((radio) => {
+    const opt = document.createElement("option");
+    opt.value = radio.value;
+    // Use the pill label text, stripping the hidden radio input text
+    const pillLabel = radio.closest(".pill");
+    opt.textContent = pillLabel
+      ? pillLabel.textContent.trim()
+      : radio.value;
+    if (radio.checked) opt.selected = true;
+    sel.appendChild(opt);
+  });
+
+  // select → radio
+  sel.addEventListener("change", () => {
+    const radio = pillRow.querySelector(`input[type='radio'][value="${sel.value}"]`);
+    if (radio) {
+      radio.checked = true;
+      radio.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+
+  // radio → select (keep in sync when desktop radio is clicked)
+  radios.forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (radio.checked && sel.value !== radio.value) sel.value = radio.value;
+    });
+  });
+
+  pillRow.parentNode.insertBefore(sel, pillRow);
 });
 
 // ============================================
