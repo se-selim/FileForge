@@ -73,6 +73,15 @@ INPUT_FORMAT_MAP = {
     ".xml": "docbook",
     # Pandoc no longer supports "plain" as an input reader in newer versions.
     ".txt": "markdown",
+    # Additional supported formats
+    ".latex": "latex",
+    ".tex": "latex",
+    ".org": "org",
+    ".textile": "textile",
+    ".mediawiki": "mediawiki",
+    ".wiki": "mediawiki",
+    ".opml": "opml",
+    ".mw": "mediawiki",
 }
 
 # Output format mapping (user-friendly name to pandoc format)
@@ -82,6 +91,19 @@ OUTPUT_FORMAT_MAP = {
     "html": "html",
     "txt": "plain",
     "md": "markdown",
+    # Additional output formats
+    "odt": "odt",
+    "rtf": "rtf",
+    "epub": "epub",
+    "rst": "rst",
+    "latex": "latex",
+    "tex": "latex",
+    "org": "org",
+    "textile": "textile",
+    "mediawiki": "mediawiki",
+    "asciidoc": "asciidoc",
+    "json": "json",
+    "pptx": "pptx",
 }
 
 # File extensions for output formats
@@ -91,6 +113,18 @@ OUTPUT_EXTENSIONS = {
     "html": "html",
     "txt": "txt",
     "md": "md",
+    "odt": "odt",
+    "rtf": "rtf",
+    "epub": "epub",
+    "rst": "rst",
+    "latex": "latex",
+    "tex": "tex",
+    "org": "org",
+    "textile": "textile",
+    "mediawiki": "wiki",
+    "asciidoc": "adoc",
+    "json": "json",
+    "pptx": "pptx",
 }
 
 

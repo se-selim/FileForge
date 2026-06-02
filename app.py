@@ -120,6 +120,34 @@ def create_app():
     )
     start_cleanup_thread(settings, job_store, key_store)
 
+    def _tesseract_warmup():
+        """Run a no-op Tesseract call on a tiny blank image at startup.
+
+        The first real OCR job would otherwise pay the cold-start cost of
+        loading tessdata LSTM model files from disk into the OS page cache.
+        Running this once in a background thread amortizes that cost so
+        the first user job starts immediately.
+        """
+        try:
+            import subprocess
+            import tempfile
+            from PIL import Image as _PilImage
+            import pytesseract as _tess
+            tesseract_cmd = getattr(_tess.pytesseract, "tesseract_cmd", "tesseract")
+            with tempfile.TemporaryDirectory() as _d:
+                img = _PilImage.new("L", (64, 64), color=255)
+                img_path = os.path.join(_d, "warmup.tiff")
+                img.save(img_path, format="TIFF")
+                subprocess.run(
+                    [tesseract_cmd, img_path, os.path.join(_d, "out"), "txt"],
+                    capture_output=True, check=False, timeout=30,
+                )
+                logging.getLogger(__name__).info("Tesseract warmup complete")
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Tesseract warmup skipped: %s", exc)
+
+    threading.Thread(target=_tesseract_warmup, daemon=True, name="tesseract-warmup").start()
+
     def _get_encryption_key():
         """Extract and validate the encryption key from the request header."""
         key_b64 = request.headers.get("X-Encryption-Key")
@@ -251,6 +279,8 @@ def create_app():
     document_ext = {
         ".docx", ".doc", ".md", ".html", ".htm", ".rtf",
         ".csv", ".tsv", ".json", ".rst", ".epub", ".odt", ".docbook", ".xml", ".txt",
+        # Additional Pandoc-supported formats
+        ".latex", ".tex", ".org", ".textile", ".mediawiki", ".wiki", ".opml", ".mw",
     }
     # Audio/video formats (via pydub/FFmpeg)
     audio_ext = {
@@ -273,7 +303,8 @@ def create_app():
 
     @app.route("/")
     def index():
-        return render_template("index.html", total_processed=job_store.count_completed_jobs())
+        stats = job_store.count_completed_by_type()
+        return render_template("index.html", total_processed=stats.get("total", 0), job_stats=stats)
 
     @app.route("/results/<job_id>")
     def result_page(job_id):
@@ -429,16 +460,41 @@ def create_app():
     @app.route("/api/pdf-jobs", methods=["POST"])
     @limiter.limit("20/minute")
     def create_pdf_job():
+        pdf_mode = request.form.get("pdf_mode", "merge")
+        max_bytes = settings.max_file_mb * 1024 * 1024
+
+        # ── webpage_to_pdf: no file upload, just a URL ──────────────────────
+        if pdf_mode == "webpage_to_pdf":
+            url = request.form.get("url", "").strip()
+            if not url:
+                return jsonify({"error": "url is required for webpage_to_pdf"}), 400
+            from urllib.parse import urlparse
+            if urlparse(url).scheme not in ("http", "https"):
+                return jsonify({"error": "only http:// and https:// URLs are supported"}), 400
+            job_id = str(uuid.uuid4())
+            options = {"job_type": "pdf", "pdf_mode": "webpage_to_pdf", "url": url}
+            access_token = job_store.create_job(job_id, "webpage.pdf", options)
+            executor.submit(process_pdf_job, job_id, [], options, settings, job_store)
+            if "my_jobs" not in session:
+                session["my_jobs"] = []
+            session["my_jobs"].append({"job_id": job_id, "token": access_token})
+            session.modified = True
+            return jsonify({"job_id": job_id, "access_token": access_token, "status": "queued"})
+
         files = request.files.getlist("files")
         if not files or len(files) == 0:
             return jsonify({"error": "at least one file is required"}), 400
 
-        pdf_mode = request.form.get("pdf_mode", "merge")
-        max_bytes = settings.max_file_mb * 1024 * 1024
-
-        # Images-to-PDF accepts image files; everything else requires PDFs
+        # Determine which file types are accepted
+        image_ext_set = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
+        office_ext_set = {
+            ".docx", ".doc", ".odt", ".xlsx", ".xls", ".ods",
+            ".pptx", ".ppt", ".odp", ".rtf", ".epub", ".txt", ".md", ".html", ".htm",
+        }
         image_mode = pdf_mode == "from_images"
-        allowed_image_exts = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
+        office_mode = pdf_mode == "office_to_pdf"
+        # overlay/compare allow exactly 2 PDFs; everything else allows 1+ PDFs
+        two_file_modes = {"overlay", "compare"}
 
         saved_paths = []
         job_id = str(uuid.uuid4())
@@ -448,10 +504,15 @@ def create_app():
             filename = secure_filename(file.filename)
             ext = os.path.splitext(filename)[1].lower()
             if image_mode:
-                if ext not in allowed_image_exts:
+                if ext not in image_ext_set:
                     for p in saved_paths:
                         os.remove(p)
-                    return jsonify({"error": "only image files (PNG, JPG, GIF, BMP, TIFF, WebP) are accepted for this tool"}), 400
+                    return jsonify({"error": "only image files are accepted for images-to-PDF"}), 400
+            elif office_mode:
+                if ext not in office_ext_set:
+                    for p in saved_paths:
+                        os.remove(p)
+                    return jsonify({"error": "only Office/document files are accepted for office-to-PDF"}), 400
             else:
                 if ext != ".pdf":
                     for p in saved_paths:
@@ -474,6 +535,11 @@ def create_app():
             for p in saved_paths:
                 os.remove(p)
             return jsonify({"error": "merge requires at least 2 PDF files"}), 400
+
+        if pdf_mode in two_file_modes and len(saved_paths) != 2:
+            for p in saved_paths:
+                os.remove(p)
+            return jsonify({"error": f"{pdf_mode} requires exactly 2 PDF files"}), 400
 
         options = {"job_type": "pdf", "pdf_mode": pdf_mode}
 
@@ -500,6 +566,27 @@ def create_app():
             options["meta_author"] = request.form.get("meta_author", "")
             options["meta_subject"] = request.form.get("meta_subject", "")
             options["meta_keywords"] = request.form.get("meta_keywords", "")
+        elif pdf_mode == "rearrange":
+            options["page_order"] = request.form.get("page_order", "")
+        elif pdf_mode == "crop":
+            options["crop_left"] = request.form.get("crop_left", "0")
+            options["crop_right"] = request.form.get("crop_right", "0")
+            options["crop_top"] = request.form.get("crop_top", "0")
+            options["crop_bottom"] = request.form.get("crop_bottom", "0")
+        elif pdf_mode == "change_page_size":
+            options["page_size"] = request.form.get("page_size", "a4")
+        elif pdf_mode == "n_up":
+            pps = int(request.form.get("pages_per_sheet", "2"))
+            if pps not in (2, 4, 6, 8, 9):
+                pps = 2
+            options["pages_per_sheet"] = str(pps)
+            options["orientation"] = request.form.get("orientation", "portrait")
+        elif pdf_mode == "halve_pages":
+            options["halve_direction"] = request.form.get("halve_direction", "vertical")
+        elif pdf_mode == "overlay":
+            options["repeat_overlay"] = request.form.get("repeat_overlay", "true")
+        elif pdf_mode == "redact":
+            options["redact_patterns"] = request.form.get("redact_patterns", "")
 
         # Encrypt uploaded files at rest
         enc_key = _get_encryption_key()
@@ -556,6 +643,12 @@ def create_app():
         _cancel_events.pop(job_id, None)
 
         return jsonify({"status": "cancelled"})
+
+    @app.route("/api/stats", methods=["GET"])
+    def get_stats():
+        """Return file processing statistics broken down by job type."""
+        stats = job_store.count_completed_by_type()
+        return jsonify(stats)
 
     @app.route("/api/history", methods=["DELETE"])
     def clear_history():
@@ -688,12 +781,14 @@ def create_app():
 
         if fmt == "document":
             options = job.get("options", {})
-            if options.get("job_type") != "document":
+            if options.get("job_type") not in ("document", "pdf"):
                 return jsonify({"error": "not a document conversion job"}), 400
             document_path = job.get("document_path")
             if not document_path or not os.path.exists(document_path):
                 return jsonify({"error": "converted document not available"}), 404
-            output_format = options.get("output_format", "pdf")
+            output_format = os.path.splitext(document_path)[1].lstrip(".")
+            if not output_format:
+                output_format = options.get("output_format", "pdf")
             original_name = os.path.splitext(job.get("filename", job_id))[0]
             download_name = f"{original_name}_converted.{output_format}"
             return _send_encrypted_file(document_path, download_name, job_id)
