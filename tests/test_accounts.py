@@ -142,3 +142,66 @@ def test_logout_clears_session(client, ext):
     assert r.status_code == 302
     with client.session_transaction() as s:
         assert "uid" not in s
+
+
+def test_oidc_login_flow_end_to_end(flask_app, ext, monkeypatch):
+    import json
+    import base64
+    from urllib.parse import parse_qs, urlparse
+
+    import accounts.oidc as oidc_mod
+    from accounts.oidc import OIDCClient
+
+    client_obj = OIDCClient("https://auth.example.com/application/o/fileforge/", "fileforge", "s3cret",
+                            internal_url="http://authentik.internal:9000")
+    monkeypatch.setattr(ext, "oidc", client_obj)
+    monkeypatch.setattr(ext, "issuer", client_obj.issuer)
+    monkeypatch.setattr(ext, "client_id", "fileforge")
+    monkeypatch.setattr(ext, "client_secret", "s3cret")
+    calls = {}
+
+    class Resp:
+        def __init__(self, status, data):
+            self.status_code, self._d, self.text = status, data, json.dumps(data)
+
+        def json(self):
+            return self._d
+
+    def fake_post(url, data=None, auth=None, headers=None, timeout=None):
+        calls["post"] = (url, data, auth, headers)
+        payload = base64.urlsafe_b64encode(json.dumps({"nonce": calls["nonce"], "aud": "fileforge"}).encode()).decode().rstrip("=")
+        return Resp(200, {"access_token": "at", "id_token": f"x.{payload}.y"})
+
+    def fake_get(url, headers=None, timeout=None):
+        calls["get"] = (url, headers)
+        return Resp(200, {"sub": "abc123", "email": "new@example.com", "name": "New Person",
+                          "email_verified": True, "groups": ["SKSystems Admins"]})
+
+    monkeypatch.setattr(oidc_mod.requests, "post", fake_post)
+    monkeypatch.setattr(oidc_mod.requests, "get", fake_get)
+
+    c = flask_app.test_client()
+    r = c.get("/account/login?next=/history")
+    assert r.status_code == 302
+    loc = urlparse(r.headers["Location"])
+    assert loc.netloc == "auth.example.com"
+    q = parse_qs(loc.query)
+    assert q["code_challenge_method"] == ["S256"] and q["client_id"] == ["fileforge"]
+    calls["nonce"] = q["nonce"][0]
+
+    r = c.get(f"/account/callback?code=abc&state=wrong")
+    assert "/account/" not in r.headers["Location"]  # bad state rejected
+
+    r = c.get("/account/login?next=/history")
+    q = parse_qs(urlparse(r.headers["Location"]).query)
+    calls["nonce"] = q["nonce"][0]
+    r = c.get(f"/account/callback?code=abc&state={q['state'][0]}")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/history")
+    assert calls["post"][0] == "http://authentik.internal:9000/application/o/token/"
+    assert calls["post"][3]["Host"] == "auth.example.com"
+    user = ext.store.get_user_by_sub("abc123")
+    assert user["email"] == "new@example.com" and user["role"] == "admin"
+    assert c.get("/admin/").status_code == 200
+
+    r = c.post("/account/logout")
+    assert r.headers["Location"].startswith("https://auth.example.com/application/o/fileforge/end-session/")

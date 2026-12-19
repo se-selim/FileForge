@@ -21,6 +21,11 @@ services:
       TRUST_PROXY_HOPS: "1"
       # Scratch space (PDF→image batches, decrypted inputs, ffmpeg) in RAM.
       TMPDIR: /tmp
+      # Shared SKSystems sign-in: server-side OIDC calls go straight to Authentik
+      # on the NAS (Cloudflare Bot Fight Mode challenges server-to-server calls).
+      OIDC_INTERNAL_URL: ${OIDC_INTERNAL_URL:-http://host.docker.internal:9000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       # Free NAS port for the tunnel (kidsclub 3000, Authentik 9000, sksystemsllc 8088).
       - "127.0.0.1:${APP_HOST_PORT:-8091}:5001"

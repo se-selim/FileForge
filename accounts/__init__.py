@@ -19,7 +19,7 @@ import functools
 import logging
 import math
 import os
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlparse
 
 from flask import (
     Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for,
@@ -27,6 +27,7 @@ from flask import (
 
 from .db import AccountStore
 from .mailer import PRIORITY_NOTICE, Mailer
+from .oidc import OIDCClient, OIDCError
 
 logger = logging.getLogger(__name__)
 
@@ -55,18 +56,11 @@ class Accounts:
             default_account = f"{p.scheme}://{p.netloc}/if/user/"
         self.account_url = os.environ.get("SKSYSTEMS_ACCOUNT_URL", default_account).strip()
         self.app_url = os.environ.get("APP_URL", "").strip().rstrip("/")
-        self.oauth_client = None
-
+        self.oidc = None
         if self.enabled:
-            from authlib.integrations.flask_client import OAuth
-
-            oauth = OAuth(app)
-            self.oauth_client = oauth.register(
-                name="sksystems",
-                client_id=self.client_id,
-                client_secret=self.client_secret,
-                server_metadata_url=self.issuer.rstrip("/") + "/.well-known/openid-configuration",
-                client_kwargs={"scope": "openid email profile", "code_challenge_method": "S256"},
+            self.oidc = OIDCClient(
+                self.issuer, self.client_id, self.client_secret,
+                internal_url=os.environ.get("OIDC_INTERNAL_URL", "").strip(),
             )
 
         app.extensions["fileforge_accounts"] = self
@@ -150,8 +144,9 @@ def login():
         flash("Sign-in is not available right now. Please try again later.", "error")
         return redirect(url_for("index"))
     session["login_next"] = _safe_next(request.args.get("next"))
-    redirect_uri = url_for("account.callback", _external=True)
-    return ext.oauth_client.authorize_redirect(redirect_uri)
+    url, saved = ext.oidc.begin(url_for("account.callback", _external=True))
+    session["oidc"] = saved
+    return redirect(url)
 
 
 @account_bp.route("/callback")
@@ -162,13 +157,16 @@ def callback():
     if request.args.get("error"):
         flash("Sign-in was cancelled.", "error")
         return redirect(url_for("index"))
+    saved = session.pop("oidc", None)
+    if not saved or request.args.get("state") != saved.get("state") or not request.args.get("code"):
+        flash("Sign-in expired. Please try again.", "error")
+        return redirect(url_for("index"))
     try:
-        token = ext.oauth_client.authorize_access_token()
-    except Exception as exc:
+        info, id_token = ext.oidc.finish(request.args["code"], saved)
+    except OIDCError as exc:
         logger.warning("OIDC callback failed: %s", exc)
         flash("Sign-in failed. Please try again.", "error")
         return redirect(url_for("index"))
-    info = token.get("userinfo") or ext.oauth_client.userinfo()
     sub = info.get("sub")
     email = (info.get("email") or "").strip()
     if not sub or not email:
@@ -187,7 +185,7 @@ def callback():
 
     session.pop("uid", None)
     session["uid"] = user["id"]
-    session["id_token"] = token.get("id_token", "")
+    session["id_token"] = id_token
     session.permanent = True
     # Keep jobs made before signing in.
     for j in session.get("my_jobs", []):
@@ -205,12 +203,7 @@ def logout():
     session.modified = True
     home = ext.base_url() + url_for("index")
     if ext.enabled and id_token:
-        try:
-            end = ext.oauth_client.load_server_metadata().get("end_session_endpoint")
-            if end:
-                return redirect(end + "?" + urlencode({"id_token_hint": id_token, "post_logout_redirect_uri": home}))
-        except Exception:
-            pass
+        return redirect(ext.oidc.logout_url(id_token, home))
     return redirect(home)
 
 
