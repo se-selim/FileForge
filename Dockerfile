@@ -1,4 +1,8 @@
-FROM python:3.13-slim
+FROM python:3.14-slim
+
+# Pandoc release installed from GitHub (Debian's is too old for pypandoc 1.17)
+ARG PANDOC_VERSION=3.15
+ARG TARGETARCH
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -10,7 +14,11 @@ ENV FLASK_ENV=production
 # Concurrency
 ENV WORKER_COUNT=2
 ENV GUNICORN_WORKERS=1
-ENV GUNICORN_THREADS=8
+ENV GUNICORN_THREADS=16
+# One OpenMP thread per Tesseract process: FileForge already runs pages in
+# parallel (OCR_PAGE_WORKERS x WORKER_COUNT), and letting every Tesseract
+# spawn a thread per core oversubscribes the CPU and makes OCR slower.
+ENV OMP_THREAD_LIMIT=1
 # OCR quality
 ENV OCR_DPI=300
 # OCR parallelism (Phase 3)
@@ -58,9 +66,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     # Poppler (for PDF to image)
     poppler-utils \
-    # Build tools for Python packages
-    gcc \
-    libffi-dev \
+    # PID 1 that forwards signals and reaps Tesseract/Ghostscript children
+    tini \
     # Magic byte detection
     libmagic1 \
     # For downloading pandoc
@@ -70,9 +77,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install newer Pandoc from GitHub (compatible with pypandoc 1.16.x)
-RUN wget -q https://github.com/jgm/pandoc/releases/download/3.6.1/pandoc-3.6.1-1-amd64.deb \
-    && dpkg -i pandoc-3.6.1-1-amd64.deb \
-    && rm pandoc-3.6.1-1-amd64.deb \
+RUN ARCH="${TARGETARCH:-amd64}" \
+    && wget -q "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-${ARCH}.deb" -O /tmp/pandoc.deb \
+    && dpkg -i /tmp/pandoc.deb \
+    && rm /tmp/pandoc.deb \
     && apt-get clean
 
 # Configure ImageMagick policy to allow PDF operations
@@ -92,7 +100,7 @@ COPY . .
 
 # Create non-root user and data directories
 RUN groupadd -r appuser && useradd -r -g appuser appuser \
-    && mkdir -p /app/data/uploads /app/data/results \
+    && mkdir -p /app/data/uploads /app/data/results /app/data/tmp \
     && chown -R appuser:appuser /app
 
 USER appuser
@@ -101,10 +109,10 @@ USER appuser
 EXPOSE 5001
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:5001/ || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://localhost:5001/healthz || exit 1
 
-# Run with gunicorn for production
-# Worker/thread counts are read from env vars (GUNICORN_WORKERS, GUNICORN_THREADS)
-# Configure in .env or via docker run -e GUNICORN_WORKERS=1 -e GUNICORN_THREADS=8
-CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:5001 --workers ${GUNICORN_WORKERS} --threads ${GUNICORN_THREADS} --timeout 300 --max-requests 1000 --max-requests-jitter 100 --worker-class gthread app:app"]
+# Run with gunicorn for production. All tuning lives in gunicorn.conf.py and is
+# read from env vars (GUNICORN_WORKERS, GUNICORN_THREADS, GUNICORN_TIMEOUT, ...).
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:app"]
