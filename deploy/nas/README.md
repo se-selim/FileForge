@@ -41,14 +41,14 @@ also needs a Redeploy, not just a restart.
 
 | Setting | NAS default | Why |
 |---|---|---|
-| `GUNICORN_THREADS` | 24 | Each open progress stream (SSE) holds a thread. |
-| `WORKER_COUNT` | 3 | Jobs processed at once. |
-| `OCR_PAGE_WORKERS` | 3 | Pages OCR'd in parallel per job; 3×3 Tesseract processes ≈ 6 cores busy with I/O gaps. |
+| `GUNICORN_THREADS` | 32 | Each open progress stream (SSE) holds a thread. |
+| `WORKER_COUNT` | 4 | Jobs processed at once. |
+| `OCR_PAGE_WORKERS` | 3 | Pages OCR'd in parallel per job; 4×3 Tesseract processes keep 6 cores busy through I/O gaps. |
 | `OMP_THREAD_LIMIT` | 1 (image) | Stops each Tesseract from spawning a thread per core and oversubscribing the CPU. |
-| `OCR_BATCH_SIZE` | 16 | Pages rasterised per batch; ~25 MB RAM per page at 300 DPI. |
-| `OCR_CACHE_MAX_*` | 2000 / 40000 | Bigger SQLite OCR cache on the SSD volume; repeat files skip OCR. |
-| `TMP_SIZE` | 2g | `/tmp` is a RAM disk (tmpfs); scratch files never touch the disks. Counts toward `APP_MEMORY`. |
-| `APP_MEMORY` / `APP_CPUS` | 8g / 5 | Leaves headroom for kidsclub, Authentik and Jellyfin. Lower if the NAS has 8 GB RAM. |
+| `OCR_BATCH_SIZE` | 24 | Pages rasterised per batch; ~25 MB RAM per page at 300 DPI. |
+| `OCR_CACHE_MAX_*` | 5000 / 100000 | Bigger SQLite OCR cache on the SSD volume; repeat files skip OCR. |
+| `TMP_SIZE` | 4g | `/tmp` is a RAM disk (tmpfs); scratch files never touch the disks. Counts toward `APP_MEMORY`. |
+| `APP_MEMORY` / `APP_CPUS` | 16g / 6 | The NAS has 40 GB; this leaves room for kidsclub, Authentik, Jellyfin and Ollama. |
 | `MAX_REQUEST_MB` | 100 | Cloudflare's free plan rejects uploads over 100 MB anyway. |
 
 Keep `GUNICORN_WORKERS=1`: the job queue and its progress state live in that one process.
