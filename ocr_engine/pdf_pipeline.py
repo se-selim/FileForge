@@ -42,14 +42,11 @@ def split_pdf(path, output_dir, job_id):
 
 
 def compress_pdf(path, output_path):
-    reader = PdfReader(path)
-    writer = PdfWriter()
-    for page in reader.pages:
-        writer.add_page(page)
-    # Compress after all pages are added
+    # pypdf 7: content streams can only be rewritten on pages owned by a writer
+    writer = PdfWriter(clone_from=path)
     for page in writer.pages:
         page.compress_content_streams()
-    writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path
@@ -107,8 +104,7 @@ def add_watermark(path, output_path, text="WATERMARK", opacity=0.3, font_size=60
         page_height = float(page.mediabox.height)
         watermark_pdf = _create_watermark_page(text, page_width, page_height, opacity, font_size, rotation)
         watermark_reader = PdfReader(watermark_pdf)
-        page.merge_page(watermark_reader.pages[0])
-        writer.add_page(page)
+        writer.add_page(page).merge_page(watermark_reader.pages[0])
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path
@@ -179,8 +175,7 @@ def add_page_numbers(path, output_path, position="bottom-center", start_num=1, f
         num = start_num + i
         overlay_pdf = _create_page_number_overlay(num, total, page_width, page_height, position, font_size)
         overlay_reader = PdfReader(overlay_pdf)
-        page.merge_page(overlay_reader.pages[0])
-        writer.add_page(page)
+        writer.add_page(page).merge_page(overlay_reader.pages[0])
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path
@@ -313,13 +308,10 @@ def optimize_pdf(path: str, output_path: str) -> str:
         if result.returncode == 0 and os.path.exists(output_path):
             return output_path
     # Fallback: pypdf compression
-    reader = PdfReader(path)
-    writer = PdfWriter()
-    for page in reader.pages:
-        writer.add_page(page)
+    writer = PdfWriter(clone_from=path)
     for page in writer.pages:
         page.compress_content_streams()
-    writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path
@@ -450,8 +442,7 @@ def overlay_pdfs(base_path: str, overlay_path: str, output_path: str,
     n_overlay = len(overlay_pages)
     for i, page in enumerate(base_reader.pages):
         ov_idx = (i % n_overlay) if repeat_overlay else min(i, n_overlay - 1)
-        page.merge_page(overlay_pages[ov_idx])
-        writer.add_page(page)
+        writer.add_page(page).merge_page(overlay_pages[ov_idx])
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path
@@ -657,11 +648,11 @@ def redact_pdf(path: str, output_path: str, patterns: str = "") -> str:
         page_w = float(page.mediabox.width)
         page_h = float(page.mediabox.height)
         text = page.extract_text() or ""
+        out_page = writer.add_page(page)
         if combined_re.search(text):
             overlay = _create_redaction_overlay(text, combined_re, page_w, page_h)
             if overlay:
-                page.merge_page(PdfReader(overlay).pages[0])
-        writer.add_page(page)
+                out_page.merge_page(PdfReader(overlay).pages[0])
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path

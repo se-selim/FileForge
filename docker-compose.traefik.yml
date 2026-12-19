@@ -51,7 +51,7 @@ services:
       - CLEANUP_INTERVAL_MINUTES=${CLEANUP_INTERVAL_MINUTES:-30}
       - WORKER_COUNT=${WORKER_COUNT:-2}
       - GUNICORN_WORKERS=${GUNICORN_WORKERS:-1}
-      - GUNICORN_THREADS=${GUNICORN_THREADS:-8}
+      - GUNICORN_THREADS=${GUNICORN_THREADS:-16}
       - OCR_DPI=${OCR_DPI:-300}
       - OCR_PAGE_WORKERS=${OCR_PAGE_WORKERS:-2}
       - OCR_BATCH_SIZE=${OCR_BATCH_SIZE:-10}
@@ -110,7 +110,7 @@ services:
 
   # ── Apache Tika server ──────────────────────────────────────────────────────
   tika:
-    image: apache/tika:latest
+    image: apache/tika:4.3.0
     container_name: tika-server
     # Port 9998 is NOT exposed to the host — only fileforge reaches it internally
     restart: unless-stopped

@@ -1,0 +1,75 @@
+# FileForge on the Ugreen NAS (UGOS Docker → Project → Create, path docker/fileforge).
+# Same pattern as sksystemsllc and kidsclub: the shared `cloudflared` project
+# (host networking) publishes it, so the app port is bound to 127.0.0.1 only.
+#   <public hostname>  →  http://127.0.0.1:${APP_HOST_PORT}
+name: fileforge
+
+services:
+  app:
+    # Imported from fileforge-amd64-<tag>.tar.gz (built on the Mac with deploy/nas/build-image.sh)
+    image: fileforge:local
+    container_name: fileforge
+    restart: unless-stopped
+    init: false            # the image already runs tini as PID 1
+    env_file:
+      - .env
+    environment:
+      TIKA_SERVER_URL: http://tika:9998
+      FLASK_ENV: production
+      # Behind Cloudflare Tunnel: real visitor IP for rate limits, https URLs.
+      TRUST_CLOUDFLARE: "1"
+      TRUST_PROXY_HOPS: "1"
+      # Scratch space (PDF→image batches, decrypted inputs, ffmpeg) in RAM.
+      TMPDIR: /tmp
+    ports:
+      # Free NAS port for the tunnel (kidsclub 3000, Authentik 9000, sksystemsllc 8088).
+      - "127.0.0.1:${APP_HOST_PORT:-8091}:5001"
+    volumes:
+      # Jobs DB, uploads, results and the OCR cache (keep on the SSD volume).
+      - fileforge-data:/app/data
+    tmpfs:
+      - /tmp:size=${TMP_SIZE:-2g},mode=1777
+    shm_size: 512m
+    depends_on:
+      tika:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "${APP_CPUS:-5}"
+          memory: ${APP_MEMORY:-8g}
+        reservations:
+          memory: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  tika:
+    # Pinned (never :latest). Tested with FileForge's text/plain + /meta calls.
+    image: ${TIKA_IMAGE:-apache/tika:4.3.0}
+    container_name: fileforge-tika
+    restart: unless-stopped
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx${TIKA_HEAP:-1536m}"
+    # No host port: only the app reaches it on the project network.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo -e \"GET /tika HTTP/1.0\\r\\n\\r\\n\" > /dev/tcp/localhost/9998'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: ${TIKA_MEMORY:-2g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  fileforge-data:

@@ -15,6 +15,8 @@ from flask_compress import Compress
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFProtect
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 from ocr_engine.audio_pipeline import process_audio_job
@@ -93,16 +95,59 @@ def _generate_captcha():
     return f"What is {hi} - {lo}?", str(hi - lo)
 
 
+def _env_flag(name, default="0"):
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _client_ip():
+    """Best-effort client IP for rate limiting.
+
+    Behind a Cloudflare Tunnel every request reaches gunicorn from cloudflared,
+    so request.remote_addr is the same for all visitors and one busy user would
+    exhaust the limit for everyone. When TRUST_CLOUDFLARE=1, use the
+    CF-Connecting-IP header that Cloudflare sets on every proxied request.
+    Only enable it when the app port is reachable solely through the tunnel
+    (the NAS compose binds it to 127.0.0.1), otherwise the header is spoofable.
+    """
+    if _env_flag("TRUST_CLOUDFLARE"):
+        cf_ip = request.headers.get("CF-Connecting-IP", "").strip()
+        if cf_ip:
+            return cf_ip
+    return get_remote_address()
+
+
 def create_app():
     app = Flask(__name__)
+    # Number of reverse proxies in front of the app (Cloudflare edge + cloudflared
+    # count as one hop for X-Forwarded-Proto/Host). Makes url_for(_external=True),
+    # request.host_url (robots.txt) and request.is_secure reflect the public URL.
+    proxy_hops = int(os.environ.get("TRUST_PROXY_HOPS", "0"))
+    if proxy_hops > 0:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxy_hops, x_proto=proxy_hops, x_host=proxy_hops)
     app.secret_key = os.environ.get("SECRET_KEY", "fileforge-dev-key-change-in-production")
     if os.environ.get("FLASK_ENV") == "production" and app.secret_key == "fileforge-dev-key-change-in-production":
         raise RuntimeError("SECRET_KEY must be set in production. Set the SECRET_KEY environment variable.")
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=24)
-    limiter = Limiter(get_remote_address, app=app, storage_uri="memory://", default_limits=[])
+    limiter = Limiter(_client_ip, app=app, storage_uri="memory://", default_limits=[])
     csrf = CSRFProtect(app)
     compress = Compress(app)
     settings = Settings()
+    # Reject oversized request bodies before Flask buffers them to disk.
+    # Multi-file PDF jobs can carry several files, so the per-request cap is
+    # separate from the per-file MAX_FILE_MB check done in the handlers.
+    # Cloudflare's free/pro plans cap uploads at 100 MB anyway.
+    max_request_mb = int(os.environ.get("MAX_REQUEST_MB", str(max(settings.max_file_mb * 2, 100))))
+    app.config["MAX_CONTENT_LENGTH"] = max_request_mb * 1024 * 1024
+    if _env_flag("SESSION_COOKIE_SECURE", "1" if os.environ.get("FLASK_ENV") == "production" else "0"):
+        app.config["SESSION_COOKIE_SECURE"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def _too_large(_exc):
+        msg = f"upload exceeds the {max_request_mb} MB request limit"
+        if request.path.startswith("/api/"):
+            return jsonify({"error": msg}), 413
+        return msg, 413
     ensure_dirs(settings.data_dir, settings.upload_dir, settings.result_dir)
     job_store = JobStore(settings.db_path)
     key_store = KeyStore()
@@ -886,6 +931,12 @@ def create_app():
     @app.route("/privacy")
     def privacy():
         return render_template("privacy.html")
+
+    @app.route("/healthz")
+    @limiter.exempt
+    def healthz():
+        """Cheap liveness probe for Docker/UGOS (no template, no session)."""
+        return jsonify({"status": "ok"})
 
     @app.route("/robots.txt")
     def robots():

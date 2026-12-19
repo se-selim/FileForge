@@ -35,7 +35,7 @@ services:
       start_period: 10s
 
   tika:
-    image: apache/tika:latest
+    image: apache/tika:4.3.0
     container_name: tika-server
     ports:
       - "9998:9998"

@@ -48,6 +48,11 @@ Full-featured Flask application for document text extraction, image conversion, 
 - **Quality control**: Low, Medium, High presets
 - Multiple file upload with individual download links
 
+## Deploying on a home NAS behind Cloudflare Tunnel
+
+See [deploy/nas/README.md](deploy/nas/README.md) for the Ugreen NAS setup (amd64 image tarball,
+UGOS Docker project, shared `cloudflared` tunnel, tuning for more RAM/CPU).
+
 ## Quick Start with Docker
 
 All dependencies are bundled in the Docker image — no local installs needed.

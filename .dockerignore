@@ -46,3 +46,9 @@ htmlcov/
 # Misc
 *.log
 *.tmp
+
+# Not needed in the image
+deploy/
+tests/
+requirements-dev.txt
+traefik/

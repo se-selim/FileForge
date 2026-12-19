@@ -123,9 +123,7 @@ def write_ocr_pdf_from_images(output_path, title, images, page_texts, page_pdf_b
         text_page = text_reader.pages[0]
         
         # Merge text layer onto image layer
-        image_page.merge_page(text_page)
-        
-        writer.add_page(image_page)
+        writer.add_page(image_page).merge_page(text_page)
 
     with open(output_path, "wb") as handle:
         writer.write(handle)
