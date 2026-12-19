@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Unsubscribe | FileForge{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="static-page">
+    <h1>Email preferences</h1>
+    {% if not user %}
+        <p>This unsubscribe link is not valid any more.</p>
+    {% elif done %}
+        <div class="alert alert-success">{{ user.email }} will no longer get FileForge news. Account emails such as password resets still arrive.</div>
+    {% else %}
+        <form method="post" class="contact-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <p>Stop sending FileForge news and updates to <strong>{{ user.email }}</strong>?</p>
+            <button type="submit">Unsubscribe</button>
+        </form>
+    {% endif %}
+</div>
+{% endblock %}

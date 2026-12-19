@@ -11,6 +11,7 @@ sys.path.insert(0, ROOT)
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("OCR_CACHE_ENABLED", "0")
 os.environ.setdefault("TRUST_CLOUDFLARE", "1")
+os.environ.setdefault("MAIL_WORKER", "0")
 
 
 @pytest.fixture(scope="session")

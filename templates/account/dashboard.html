@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% block title %}Your account | FileForge{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="static-page account-page">
+    <h1>Your account</h1>
+    <p class="page-subtitle">Signed in with your SKSystems account as <strong>{{ user.email }}</strong></p>
+    {% include 'partials/_flash.html' %}
+
+    <div class="account-grid">
+        <section class="contact-form account-card">
+            <h2>Profile</h2>
+            <p><strong>{{ user.name }}</strong><br>{{ user.email }}</p>
+            <p class="muted">Your name, email and password belong to your SKSystems account, which also works on sksystemsllc.com and KidsClub.</p>
+            {% if sksystems_account_url %}
+            <a class="btn ghost" href="{{ sksystems_account_url }}" target="_blank" rel="noopener">Manage SKSystems account</a>
+            {% endif %}
+            <form method="post" action="{{ url_for('account.logout') }}" style="display:inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn ghost account-btn-plain">Sign out</button>
+            </form>
+        </section>
+
+        <section class="contact-form account-card">
+            <h2>Email</h2>
+            <form method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="prefs">
+                <label class="check"><input type="checkbox" name="notify_updates" value="1" {% if user.notify_updates %}checked{% endif %}> Send me FileForge news and updates (a few times a year at most)</label>
+                <button type="submit">Save</button>
+            </form>
+        </section>
+    </div>
+
+    <h2>Recent conversions</h2>
+    {% if jobs %}
+    <div class="history-table-wrap">
+        <table class="docs-table history-table">
+            <thead><tr><th>File</th><th>Type</th><th>Created</th></tr></thead>
+            <tbody>
+            {% for j in jobs %}<tr><td>{{ j.filename or '—' }}</td><td>{{ j.job_type or '—' }}</td><td>{{ j.created_at[:16]|replace('T', ' ') }} UTC</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p><a href="{{ url_for('history') }}">See full history</a></p>
+    {% else %}
+    <p>No conversions yet. <a href="{{ url_for('index') }}">Convert a file</a>.</p>
+    {% endif %}
+
+    <h2>Your data</h2>
+    <div class="account-grid">
+        <form method="post" class="contact-form account-card" onsubmit="return confirm('Clear your FileForge history?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="clear_history">
+            <p>Remove the list of past conversions from your account.</p>
+            <button type="submit" class="btn-danger">Clear history</button>
+        </form>
+        <form method="post" class="contact-form account-card" onsubmit="return confirm('Delete all your FileForge data and sign out? Your SKSystems account stays.')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="delete_data">
+            <p>Delete everything FileForge stores about you. To delete your SKSystems account itself, use Manage SKSystems account.</p>
+            <button type="submit" class="btn-danger">Delete my FileForge data</button>
+        </form>
+    </div>
+</div>
+{% endblock %}
