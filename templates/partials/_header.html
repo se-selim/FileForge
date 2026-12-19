@@ -16,6 +16,14 @@
                 <li><a href="{{ url_for('docs') }}" class="nav-link {% if request.endpoint == 'docs' %}active{% endif %}">Docs</a></li>
                 <li><a href="{{ url_for('about') }}" class="nav-link {% if request.endpoint == 'about' %}active{% endif %}">About</a></li>
                 <li><a href="{{ url_for('contact') }}" class="nav-link {% if request.endpoint == 'contact' %}active{% endif %}">Contact</a></li>
+                {% if current_user %}
+                <li><a href="{{ url_for('account.dashboard') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('account.') %}active{% endif %}">Account</a></li>
+                {% if current_user.role == 'admin' %}
+                <li><a href="{{ url_for('admin.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('admin.') %}active{% endif %}">Admin</a></li>
+                {% endif %}
+                {% elif accounts_enabled %}
+                <li><a href="{{ url_for('account.login', next=request.path) }}" class="nav-link nav-signin">Sign in</a></li>
+                {% endif %}
             </ul>
         </nav>
 

@@ -1,0 +1,50 @@
+{% extends 'base.html' %}
+{% block title %}Admin · Users | FileForge{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="static-page admin-page">
+    <h1>Admin</h1>
+    {% include 'admin/_nav.html' %}
+    <div class="stat-row">
+        <div class="stat"><span>{{ stats.total or 0 }}</span>Users</div>
+        <div class="stat"><span>{{ stats.new_7d or 0 }}</span>New this week</div>
+        <div class="stat"><span>{{ stats.subscribed or 0 }}</span>Get news</div>
+        <div class="stat"><span>{{ stats.disabled or 0 }}</span>Disabled</div>
+        <div class="stat"><span>{{ remaining }}/{{ limit }}</span>Emails left today</div>
+        <div class="stat"><span>{{ mail.queued or 0 }}</span>Queued emails</div>
+    </div>
+    <form method="get" class="admin-search">
+        <input type="search" name="q" value="{{ search }}" placeholder="Search name or email">
+        <button type="submit">Search</button>
+    </form>
+    <p class="muted">Users appear here after they sign in to FileForge once. Sign-up, password and email changes happen on the SKSystems account.</p>
+    <div class="history-table-wrap">
+        <table class="docs-table history-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>News</th><th>Jobs</th><th>Joined</th><th>Last sign-in</th></tr></thead>
+            <tbody>
+            {% for u in users %}
+                <tr>
+                    <td><a href="{{ url_for('admin.user_detail', user_id=u.id) }}">{{ u.name }}</a></td>
+                    <td>{{ u.email }}</td>
+                    <td>{{ u.role }}</td>
+                    <td><span class="history-status history-status--{{ 'completed' if u.status == 'active' else 'failed' }}">{{ u.status }}</span></td>
+                    <td>{{ 'yes' if u.notify_updates else 'no' }}</td>
+                    <td>{{ u.job_count }}</td>
+                    <td>{{ u.created_at[:10] }}</td>
+                    <td>{{ (u.last_login_at or '')[:16]|replace('T', ' ') }}</td>
+                </tr>
+            {% else %}
+                <tr><td colspan="8">No users found.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if pages > 1 %}
+    <p class="pager">
+        {% if page > 1 %}<a href="{{ url_for('admin.index', q=search, page=page-1) }}">← Previous</a>{% endif %}
+        Page {{ page }} of {{ pages }} ({{ total }} users)
+        {% if page < pages %}<a href="{{ url_for('admin.index', q=search, page=page+1) }}">Next →</a>{% endif %}
+    </p>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}Admin · Notify users | FileForge{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="static-page admin-page">
+    <h1>Notify users</h1>
+    {% include 'admin/_nav.html' %}
+    <p><strong>{{ recipients }}</strong> users get news emails. {{ remaining }} of {{ limit }} emails are left in the last 24 hours; the rest wait in the queue and go out automatically. The mailbox is shared with sksystemsllc.com and the SKSystems sign-in.</p>
+    <form method="post" class="contact-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field"><label for="subject">Subject</label><input id="subject" name="subject" maxlength="150" required value="{{ subject }}"></div>
+        <div class="field"><label for="body">Message</label><textarea id="body" name="body" rows="10" required placeholder="Plain text. Leave a blank line between paragraphs.">{{ body }}</textarea></div>
+        <p class="muted">Each email gets an “Open FileForge” button and an unsubscribe link.</p>
+        <label class="check"><input type="checkbox" name="confirm" value="{{ recipients }}"> Yes, send this to {{ recipients }} users</label>
+        <div class="admin-actions">
+            <button name="action" value="test" class="btn ghost account-btn-plain">Send me a test</button>
+            <button name="action" value="send">Send to {{ recipients }} users</button>
+        </div>
+    </form>
+    {% if history %}
+    <h2>Sent before</h2>
+    <div class="history-table-wrap">
+        <table class="docs-table history-table">
+            <thead><tr><th>Subject</th><th>Recipients</th><th>By</th><th>When</th></tr></thead>
+            <tbody>{% for n in history %}<tr><td>{{ n.subject }}</td><td>{{ n.recipients }}</td><td>{{ n.sender_email or '—' }}</td><td>{{ n.created_at[:16]|replace('T', ' ') }}</td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

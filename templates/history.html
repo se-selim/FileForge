@@ -62,6 +62,27 @@
     {% else %}
     <p>No jobs found. Upload a file to get started.</p>
     {% endif %}
+
+    {% if expired_jobs %}
+    <h2>Earlier conversions</h2>
+    <p class="page-subtitle" style="margin-bottom:16px">Files are deleted after 24 hours, so these can't be downloaded any more.</p>
+    <div class="history-table-wrap">
+        <table class="docs-table history-table">
+            <thead><tr><th>File</th><th>Type</th><th>Created</th></tr></thead>
+            <tbody>
+            {% for row in expired_jobs %}
+                <tr><td>{{ row.filename or '—' }}</td><td>{{ row.job_type or '—' }}</td><td>{{ row.created_at[:16]|replace('T', ' ') }} UTC</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if accounts_enabled and not current_user %}
+    <div class="alert alert-success" style="margin-top:32px">
+        <a href="{{ url_for('account.login', next=request.path) }}">Sign in with your SKSystems account</a> to keep your history across visits.
+    </div>
+    {% endif %}
 </div>
 
 <script>
