@@ -45,10 +45,10 @@ also needs a Redeploy, not just a restart.
 | `WORKER_COUNT` | 4 | Jobs processed at once. |
 | `OCR_PAGE_WORKERS` | 3 | Pages OCR'd in parallel per job; 4×3 Tesseract processes keep 6 cores busy through I/O gaps. |
 | `OMP_THREAD_LIMIT` | 1 (image) | Stops each Tesseract from spawning a thread per core and oversubscribing the CPU. |
-| `OCR_BATCH_SIZE` | 24 | Pages rasterised per batch; ~25 MB RAM per page at 300 DPI. |
+| `OCR_BATCH_SIZE` | 16 | Pages rasterised per batch; ~25 MB RAM per page at 300 DPI. |
 | `OCR_CACHE_MAX_*` | 5000 / 100000 | Bigger SQLite OCR cache on the SSD volume; repeat files skip OCR. |
-| `TMP_SIZE` | 4g | `/tmp` is a RAM disk (tmpfs); scratch files never touch the disks. Counts toward `APP_MEMORY`. |
-| `APP_MEMORY` / `APP_CPUS` | 16g / 6 | The NAS has 40 GB; this leaves room for kidsclub, Authentik, Jellyfin and Ollama. |
+| `TMP_SIZE` | 2g | `/tmp` is a RAM disk (tmpfs); scratch files never touch the disks. Counts toward `APP_MEMORY`. |
+| `APP_MEMORY` / `APP_CPUS` | 9g / 6 | FileForge is capped at 12 GB in total (app 9g + Tika 3g); the NAS's other sites share the rest. |
 | `MAX_REQUEST_MB` | 100 | Cloudflare's free plan rejects uploads over 100 MB anyway. |
 
 Keep `GUNICORN_WORKERS=1`: the job queue and its progress state live in that one process.

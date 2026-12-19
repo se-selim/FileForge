@@ -28,7 +28,7 @@ services:
       # Jobs DB, uploads, results and the OCR cache (keep on the SSD volume).
       - fileforge-data:/app/data
     tmpfs:
-      - /tmp:size=${TMP_SIZE:-4g},mode=1777
+      - /tmp:size=${TMP_SIZE:-2g},mode=1777
     shm_size: 512m
     depends_on:
       tika:
@@ -37,7 +37,7 @@ services:
       resources:
         limits:
           cpus: "${APP_CPUS:-6}"
-          memory: ${APP_MEMORY:-16g}
+          memory: ${APP_MEMORY:-9g}
         reservations:
           memory: 1g
     logging:
@@ -52,7 +52,7 @@ services:
     container_name: fileforge-tika
     restart: unless-stopped
     environment:
-      JAVA_TOOL_OPTIONS: "-Xmx${TIKA_HEAP:-3g}"
+      JAVA_TOOL_OPTIONS: "-Xmx${TIKA_HEAP:-2g}"
     # No host port: only the app reaches it on the project network.
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo -e \"GET /tika HTTP/1.0\\r\\n\\r\\n\" > /dev/tcp/localhost/9998'"]
@@ -64,7 +64,7 @@ services:
       resources:
         limits:
           cpus: "3"
-          memory: ${TIKA_MEMORY:-4g}
+          memory: ${TIKA_MEMORY:-3g}
     logging:
       driver: json-file
       options:
