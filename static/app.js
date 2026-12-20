@@ -53,23 +53,68 @@ const filenameFromDisposition = (header) => {
   return plain ? (plain[2] ?? plain[1]).trim() : "";
 };
 
-const encryptedDownload = async (url, filename) => {
-  const encKey = await encryptionKeyPromise;
-  const resp = await fetch(url, {
-    headers: encKeyHeaders(encKey),
-  });
-  if (!resp.ok) {
-    alert("Download failed: " + (await resp.text()));
-    return;
+const encryptedDownload = async (url, filename, link = null) => {
+  // Big OCR'd PDFs take a while to come down through the tunnel and the
+  // browser shows nothing while fetch() runs, so show progress on the link.
+  if (link?.dataset.downloading === "1") return;
+  const label = link ? link.textContent : "";
+  const setLabel = (text) => {
+    if (link) link.textContent = text;
+  };
+  if (link) {
+    link.dataset.downloading = "1";
+    link.setAttribute("aria-busy", "true");
   }
-  const blob = await resp.blob();
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename || filenameFromDisposition(resp.headers.get("Content-Disposition")) || "download";
-  document.body.appendChild(a);
-  a.click();
-  URL.revokeObjectURL(a.href);
-  a.remove();
+  setLabel("Preparing…");
+  try {
+    const encKey = await encryptionKeyPromise;
+    const resp = await fetch(url, {
+      headers: encKeyHeaders(encKey),
+    });
+    if (!resp.ok) {
+      let message = await resp.text();
+      try {
+        message = JSON.parse(message).error || message;
+      } catch {
+        // not JSON
+      }
+      alert("Download failed: " + message);
+      return;
+    }
+    const total = Number(resp.headers.get("Content-Length")) || 0;
+    let blob;
+    if (resp.body && total > 0) {
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        setLabel(`Downloading… ${Math.min(99, Math.floor((received / total) * 100))}%`);
+      }
+      blob = new Blob(chunks, { type: resp.headers.get("Content-Type") || "application/octet-stream" });
+    } else {
+      setLabel("Downloading…");
+      blob = await resp.blob();
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename || filenameFromDisposition(resp.headers.get("Content-Disposition")) || "download";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    a.remove();
+  } catch (err) {
+    alert("Download failed: " + (err?.message || "network error") + ". Please try again.");
+  } finally {
+    if (link) {
+      link.textContent = label;
+      delete link.dataset.downloading;
+      link.removeAttribute("aria-busy");
+    }
+  }
 };
 
 // Intercept all download links to /api/jobs/*/download/*
@@ -79,7 +124,7 @@ document.addEventListener("click", async (e) => {
   e.preventDefault();
   // Without data-filename, use the name the server sends (it has the right
   // extension); the link text ("Download PDF") would save a file with none.
-  await encryptedDownload(link.getAttribute("href"), link.dataset.filename || "");
+  await encryptedDownload(link.getAttribute("href"), link.dataset.filename || "", link);
 });
 
 // ============================================

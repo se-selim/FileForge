@@ -62,6 +62,11 @@ def write_ocr_pdf_from_images(output_path, title, images, page_texts, page_pdf_b
             except Exception:
                 logger.warning(f"Page {index + 1}: Failed to use Tesseract PDF bytes, falling back to overlay")
 
+        if image is None:
+            # Image already released (its Tesseract page should have been used)
+            logger.error(f"Page {index + 1}: no Tesseract PDF and no image; page skipped")
+            continue
+
         # Ensure image is in compatible mode
         if image.mode not in ("RGB", "L"):
             image = image.convert("RGB")

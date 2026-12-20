@@ -351,7 +351,7 @@ def create_app():
 
     @app.context_processor
     def inject_now():
-        return {"now": datetime.now(UTC)}
+        return {"now": datetime.now(UTC), "max_file_mb": settings.max_file_mb}
     _VALID_OCR_LANGS = {
         "eng", "fra", "deu", "spa", "ita", "por", "nld", "rus",
         "chi_sim", "chi_tra", "jpn", "kor", "ara", "hin", "tur",

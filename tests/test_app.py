@@ -320,3 +320,43 @@ def test_resolve_dpi():
     assert _resolve_dpi(img) == 300
     img.info["dpi"] = (150.0, 150.0)
     assert _resolve_dpi(img) == 150
+
+
+@needs_tesseract
+def test_ocr_many_pages_keep_order_and_text(client):
+    """More pages than the in-flight window: every page arrives, in order."""
+    from pypdf import PdfReader
+
+    r = client.post("/api/jobs", data={"file": (io.BytesIO(_scanned_letter_pdf("ORDER CHECK", pages=12)), "long.pdf"),
+                                       "job_type": "ocr", "mode": "both", "dpi": "150"},
+                    content_type="multipart/form-data")
+    body = r.get_json()
+    job = wait_for_job(client, body["job_id"], body["access_token"], timeout=300)
+    assert job["status"] == "completed", job
+    d = client.get(f"/api/jobs/{body['job_id']}/download/pdf?token={body['access_token']}")
+    assert d.status_code == 200
+    reader = PdfReader(io.BytesIO(d.data))
+    assert len(reader.pages) == 12
+    for number, page in enumerate(reader.pages, start=1):
+        assert f"CHECK {number}" in page.extract_text().upper().replace("\n", " ")
+
+
+def test_ocr_pdf_uses_tesseract_pages_when_images_released(tmp_path):
+    """Page images are freed once Tesseract's page PDF exists."""
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas
+
+    from ocr_engine.pdf_output import write_ocr_pdf_from_images
+
+    page_pdfs = []
+    for i in range(3):
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=(612, 792))
+        c.drawString(72, 700, f"tesseract page {i + 1}")
+        c.showPage()
+        c.save()
+        page_pdfs.append(buf.getvalue())
+    out = tmp_path / "out.pdf"
+    write_ocr_pdf_from_images(str(out), "t", [None, None, None], ["a", "b", "c"], page_pdfs)
+    reader = PdfReader(str(out))
+    assert [p.extract_text().strip() for p in reader.pages] == [f"tesseract page {i}" for i in (1, 2, 3)]
