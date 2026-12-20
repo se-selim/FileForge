@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 # Options keys that affect OCR output (used to build cache keys)
 _PAGE_OPTS_KEYS = ("ocr_engine", "lang", "psm", "oem", "preprocess")
 _FILE_OPTS_KEYS = ("mode",)
+_PAGE_CACHE_VERSION = "2"
 
 
 def hash_file(file_path: str) -> str:
@@ -50,6 +51,10 @@ def hash_image(image) -> str:
 def hash_options(options: dict, keys=_PAGE_OPTS_KEYS) -> str:
     """Return a stable 16-char hex hash of the specified option keys."""
     canonical = {k: str(options.get(k, "")) for k in keys}
+    if tuple(keys) == _PAGE_OPTS_KEYS:
+        # Bumped when the cached per-page output changes shape, so stale
+        # entries are skipped. v2: Tesseract PDF pages sized from the real DPI.
+        canonical["_page_cache_version"] = _PAGE_CACHE_VERSION
     return hashlib.sha256(
         json.dumps(canonical, sort_keys=True).encode()
     ).hexdigest()[:16]

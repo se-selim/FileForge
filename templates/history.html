@@ -30,7 +30,7 @@
             </thead>
             <tbody>
                 {% for job in jobs %}
-                <tr data-job-id="{{ job.id }}" data-job-status="{{ job.status }}">
+                <tr data-job-id="{{ job.id }}" data-job-token="{{ job.token }}" data-job-status="{{ job.status }}">
                     <td class="history-filename">{{ job.filename }}</td>
                     <td>
                         <span class="format-badge">{{ job.options.get('job_type', 'ocr') | upper }}</span>
@@ -76,8 +76,9 @@
 
         for (const row of activeRows) {
             const jobId = row.dataset.jobId;
+            const token = encodeURIComponent(row.dataset.jobToken || "");
             try {
-                const res = await fetch(`/api/jobs/${jobId}`);
+                const res = await fetch(`/api/jobs/${jobId}?token=${token}`);
                 if (!res.ok) continue;
                 const job = await res.json();
 
@@ -106,7 +107,7 @@
                 const actionsCell = row.querySelector("td:last-child");
                 if (actionsCell) {
                     if (job.status === "completed") {
-                        actionsCell.innerHTML = `<a href="/results/${jobId}" class="history-action">View</a>`;
+                        actionsCell.innerHTML = `<a href="/results/${jobId}?token=${token}" class="history-action">View</a>`;
                     } else if (job.status === "failed") {
                         actionsCell.innerHTML = "&mdash;";
                     }

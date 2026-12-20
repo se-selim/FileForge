@@ -47,9 +47,21 @@ def encrypt_file(file_path: str, key: bytes) -> None:
 
     ciphertext = aesgcm.encrypt(nonce, plaintext, None)
 
-    with open(file_path, "wb") as f:
-        f.write(nonce)
-        f.write(ciphertext)
+    # Write next to the file and swap it in, so a reader never sees a
+    # half-written (truncated) file while a large output is being encrypted.
+    directory = os.path.dirname(os.path.abspath(file_path))
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".enc-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(nonce)
+            f.write(ciphertext)
+        os.replace(tmp_path, file_path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
     logger.debug("Encrypted %s (%d -> %d bytes)", file_path, len(plaintext), NONCE_SIZE + len(ciphertext))
 

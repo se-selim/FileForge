@@ -76,10 +76,24 @@
                     <a class="ghost btn" href="/api/jobs/{{ job.id }}/download/json?token={{ token }}" data-filename="{{ base }}.json">Download JSON (Metadata)</a>
 
                 {% else %}
-                    {# OCR job - show TXT, JSON, PDF #}
-                    <a class="primary btn" href="/api/jobs/{{ job.id }}/download/txt?token={{ token }}" data-filename="{{ base }}_OCR.txt">Download TXT</a>
+                    {# OCR job - TXT and JSON always; the OCR'd PDF only exists for the OCR modes #}
+                    {% set ocr_mode = job.options.get('mode', 'text') %}
+                    {% if job.pdf_path %}
+                    <a class="primary btn" href="/api/jobs/{{ job.id }}/download/pdf?token={{ token }}" data-filename="{{ base }}_OCR.pdf">Download PDF</a>
+                    {% endif %}
+                    {% if ocr_mode != 'ocr' %}
+                    <a class="{{ 'ghost' if job.pdf_path else 'primary' }} btn" href="/api/jobs/{{ job.id }}/download/txt?token={{ token }}" data-filename="{{ base }}_OCR.txt">Download TXT</a>
+                    {% endif %}
                     <a class="ghost btn" href="/api/jobs/{{ job.id }}/download/json?token={{ token }}" data-filename="{{ base }}_OCR.json">Download JSON</a>
-                    <a class="ghost btn" href="/api/jobs/{{ job.id }}/download/pdf?token={{ token }}" data-filename="{{ base }}_OCR.pdf">Download PDF</a>
+                    {% if not job.pdf_path %}
+                    <p class="download-hint">
+                        {% if ocr_mode == 'text' %}
+                        Text Extraction Only doesn't create a PDF. To get a searchable (OCR'd) PDF, run the file again with OCRd PDF or OCR + Text Extraction.
+                        {% else %}
+                        The OCR'd PDF could not be created for this file. The text and JSON results are still available.
+                        {% endif %}
+                    </p>
+                    {% endif %}
                 {% endif %}
             {% endif %}
         </div>

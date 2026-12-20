@@ -2,6 +2,7 @@ import glob
 import io
 import json
 import logging
+import mimetypes
 import os
 import random
 import threading
@@ -68,6 +69,39 @@ MIME_TO_EXT = {
     "application/vnd.oasis.opendocument.text": {".odt"},
 }
 
+
+
+class _DeferredCompletionStore:
+    """Job-store wrapper that holds back a job's "completed" status.
+
+    Every other update (progress, result paths, failures) goes straight
+    through. Call release() to apply the held-back status, or fail() to mark
+    the job failed instead.
+    """
+
+    def __init__(self, store, job_id):
+        self._store = store
+        self._job_id = job_id
+        self._held = None
+
+    def update_job(self, job_id, **fields):
+        if job_id == self._job_id and fields.get("status") == "completed":
+            fields = dict(fields)
+            self._held = fields.pop("status")
+        if fields:
+            self._store.update_job(job_id, **fields)
+
+    def fail(self, error):
+        self._held = None
+        self._store.update_job(self._job_id, status="failed", error=error)
+
+    def release(self):
+        if self._held:
+            self._store.update_job(self._job_id, status=self._held)
+            self._held = None
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
 
 def _validate_magic(file_path, ext):
     """Validate file content matches its extension using magic bytes.
@@ -204,15 +238,28 @@ def create_app():
             return None
 
     def _send_encrypted_file(file_path, download_name, job_id):
-        """Decrypt a file if encrypted and send as download."""
-        enc_key = _get_encryption_key() or key_store.get(job_id)
-        if enc_key:
-            try:
-                plaintext = decrypt_file(file_path, enc_key)
-                return send_file(io.BytesIO(plaintext), as_attachment=True, download_name=download_name)
-            except Exception:
-                return jsonify({"error": "file decryption failed — invalid or expired key"}), 403
-        return send_file(file_path, as_attachment=True, download_name=download_name)
+        """Decrypt a file if encrypted and send as download.
+
+        The key the job was encrypted with is kept server-side for the job's
+        lifetime, so try it as well as the browser's header key: a results page
+        opened in another tab has a fresh sessionStorage key that cannot
+        decrypt jobs started in the original tab.
+        """
+        keys = []
+        for key in (_get_encryption_key(), key_store.get(job_id)):
+            if key and key not in keys:
+                keys.append(key)
+        mimetype = mimetypes.guess_type(download_name)[0] or "application/octet-stream"
+        if keys:
+            for key in keys:
+                try:
+                    plaintext = decrypt_file(file_path, key)
+                except Exception:
+                    continue
+                return send_file(io.BytesIO(plaintext), mimetype=mimetype, as_attachment=True,
+                                 download_name=download_name)
+            return jsonify({"error": "file decryption failed — invalid or expired key"}), 403
+        return send_file(file_path, mimetype=mimetype, as_attachment=True, download_name=download_name)
 
     def _run_encrypted_pipeline(pipeline_fn, job_id, file_path_or_paths, options, settings, job_store, cancel_event=None, cache=None):
         """Wrap a pipeline: decrypt inputs -> run -> encrypt outputs."""
@@ -227,6 +274,12 @@ def create_app():
                 return pipeline_fn(job_id, file_path_or_paths, options, settings, job_store, **extra)
             return pipeline_fn(job_id, file_path_or_paths, options, settings, job_store, **extra)
 
+        # The pipeline marks the job "completed" as soon as its outputs exist,
+        # but they are still plaintext until encrypted below. Hold the
+        # completed status back until every output is encrypted, so the browser
+        # never enables a download that would fail to decrypt.
+        deferred_store = _DeferredCompletionStore(job_store, job_id)
+
         temp_paths = []
         try:
             if isinstance(file_path_or_paths, list):
@@ -236,12 +289,12 @@ def create_app():
                     tmp = decrypt_to_tempfile(fp, enc_key, suffix=ext)
                     temp_paths.append(tmp)
                     decrypted.append(tmp)
-                pipeline_fn(job_id, decrypted, options, settings, job_store, **extra)
+                pipeline_fn(job_id, decrypted, options, settings, deferred_store, **extra)
             else:
                 ext = os.path.splitext(file_path_or_paths)[1]
                 tmp = decrypt_to_tempfile(file_path_or_paths, enc_key, suffix=ext)
                 temp_paths.append(tmp)
-                pipeline_fn(job_id, tmp, options, settings, job_store, **extra)
+                pipeline_fn(job_id, tmp, options, settings, deferred_store, **extra)
 
             # Encrypt all output files
             job = job_store.get_job(job_id)
@@ -251,9 +304,11 @@ def create_app():
                     path = job.get(field)
                     if path and os.path.exists(path):
                         encrypt_file(path, enc_key)
-        except Exception:
+        except Exception as exc:
+            deferred_store.fail(f"could not encrypt results: {exc}")
             raise
         finally:
+            deferred_store.release()
             for tmp in temp_paths:
                 try:
                     if os.path.exists(tmp):
@@ -790,6 +845,9 @@ def create_app():
         if not job:
             return jsonify({"error": "job not found or access denied"}), 404
 
+        if job["status"] in ("queued", "running"):
+            return jsonify({"error": "this job is still processing — try again when it finishes"}), 409
+
         # Use original filename with _OCR suffix
         original_name = os.path.splitext(job.get("filename", job_id))[0]
         base_name = f"{original_name}_OCR"
@@ -810,7 +868,10 @@ def create_app():
                 if pdf_path.endswith(".zip"):
                     return _send_encrypted_file(pdf_path, f"{original_name}_split.zip", job_id)
                 return _send_encrypted_file(pdf_path, f"{base_name}.pdf", job_id)
-            return jsonify({"error": "PDF not available for this processing mode"}), 404
+            if job.get("options", {}).get("mode") == "text":
+                return jsonify({"error": "Text Extraction Only does not create a PDF. "
+                                         "Run the file again with OCRd PDF or OCR + Text Extraction."}), 404
+            return jsonify({"error": "the OCR'd PDF could not be created for this job"}), 404
 
         if fmt == "image":
             options = job.get("options", {})

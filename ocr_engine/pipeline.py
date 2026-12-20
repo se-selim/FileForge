@@ -22,13 +22,13 @@ def _ocr_page_task(args):
 
     Args:
         args: tuple of (idx, image, engine, lang, psm, oem, preprocess, deskew,
-                        cache, page_opts_hash)
+                        cache, page_opts_hash, dpi)
               cache and page_opts_hash may both be None when caching is disabled.
 
     Returns:
         tuple of (idx, ocr_result_dict, error_msg_or_None)
     """
-    idx, image, engine, lang, psm, oem, preprocess, deskew, cache, page_opts_hash = args
+    idx, image, engine, lang, psm, oem, preprocess, deskew, cache, page_opts_hash, dpi = args
 
     # ── Page cache check ──────────────────────────────────────────────────────
     image_hash = None
@@ -44,7 +44,7 @@ def _ocr_page_task(args):
     local_result = {"errors": local_errors}
     ocr_text = _run_ocr_engine(
         image, engine, local_result,
-        lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew,
+        lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew, dpi=dpi,
     )
     error_msg = local_errors[0] if local_errors else None
 
@@ -312,6 +312,9 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
                     args = (
                         submitted_idx, item, ocr_engine, lang,
                         psm, oem, preprocess, is_scanned, cache, page_opts_hash,
+                        # Pages rendered from a PDF are job_dpi; uploaded images
+                        # carry their own DPI (None lets run_tesseract read it).
+                        job_dpi if _is_pdf(file_path) else None,
                     )
                     futures[page_exec.submit(_ocr_page_task, args)] = submitted_idx
                     submitted_idx += 1
@@ -399,6 +402,7 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
                 ocr_images,
                 ocr_page_pdfs if ocr_images else None,
                 generate_pdf=True,
+                dpi=job_dpi if _is_pdf(file_path) else None,
             )
         
         else:
@@ -432,7 +436,7 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
         )
 
 
-def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess="standard", deskew=True):
+def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess="standard", deskew=True, dpi=None):
     """Run OCR engine on an image with error handling and logging.
 
     Args:
@@ -453,7 +457,7 @@ def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess=
 
         if engine != "tesseract":
             raise ValueError(f"Unsupported OCR engine: {engine}")
-        ocr_result = run_tesseract(image, lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew)
+        ocr_result = run_tesseract(image, lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew, dpi=dpi)
         
         result_dict = ocr_result.__dict__
         logger.info(f"OCR completed. Engine: {engine}, Text length: {len(result_dict['text'])}, "
@@ -467,7 +471,7 @@ def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess=
         return {"text": "", "engine": engine, "detail": {"error": str(exc)}}
 
 
-def _persist_result(result, result_dir, job_id, ocr_images, ocr_page_pdfs=None, generate_pdf=True):
+def _persist_result(result, result_dir, job_id, ocr_images, ocr_page_pdfs=None, generate_pdf=True, dpi=None):
     """Save job results to disk.
     
     Args:
@@ -505,6 +509,7 @@ def _persist_result(result, result_dir, job_id, ocr_images, ocr_page_pdfs=None, 
                     ocr_images,
                     page_texts,
                     ocr_page_pdfs,
+                    dpi=dpi,
                 )
             else:
                 # No images available - skip PDF generation

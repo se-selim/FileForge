@@ -4,6 +4,7 @@ Pipeline tests need the system tools from the Docker image (tesseract,
 ghostscript, poppler); run them inside the container, see deploy/nas/README.md.
 """
 import io
+import os
 import shutil
 
 import pytest
@@ -182,3 +183,140 @@ def test_document_convert_job(client):
     body = r.get_json()
     job = wait_for_job(client, body["job_id"], body["access_token"])
     assert job["status"] == "completed", job
+
+
+def _scanned_letter_pdf(text="SEARCHABLE OCR PAGE", pages=2):
+    """A letter-size 'scan': image-only pages at 300 DPI, no text layer."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 72)
+    except OSError:
+        font = ImageFont.load_default(size=72)
+    images = []
+    for i in range(pages):
+        img = Image.new("RGB", (2550, 3300), "white")
+        ImageDraw.Draw(img).text((200, 300), f"{text} {i + 1}", fill="black", font=font)
+        images.append(img)
+    buf = io.BytesIO()
+    images[0].save(buf, format="PDF", save_all=True, append_images=images[1:], resolution=300)
+    return buf.getvalue()
+
+
+def _random_key_header():
+    import base64
+
+    return {"X-Encryption-Key": base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")}
+
+
+@needs_tesseract
+@pytest.mark.parametrize("mode", ["ocr", "both"])
+def test_ocr_pdf_download_is_searchable_letter_size(client, mode):
+    from pypdf import PdfReader
+
+    headers = _random_key_header()  # the browser always sends one over HTTPS
+    r = client.post("/api/jobs", data={"file": (io.BytesIO(_scanned_letter_pdf()), "scan.pdf"),
+                                       "job_type": "ocr", "mode": mode},
+                    content_type="multipart/form-data", headers=headers)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    body = r.get_json()
+    job = wait_for_job(client, body["job_id"], body["access_token"])
+    assert job["status"] == "completed", job
+
+    d = client.get(f"/api/jobs/{body['job_id']}/download/pdf?token={body['access_token']}", headers=headers)
+    assert d.status_code == 200, d.get_data(as_text=True)
+    assert d.mimetype == "application/pdf"
+    assert "scan_OCR.pdf" in d.headers["Content-Disposition"]
+    reader = PdfReader(io.BytesIO(d.data))
+    assert len(reader.pages) == 2
+    for number, page in enumerate(reader.pages, start=1):
+        # Text layer present...
+        assert f"PAGE {number}" in page.extract_text().upper()
+        # ...and the page is letter size (612 x 792 pt), not 4x too big.
+        assert abs(float(page.mediabox.width) - 612) < 2
+        assert abs(float(page.mediabox.height) - 792) < 2
+
+
+@needs_tesseract
+def test_ocr_downloads_work_from_another_tab(client):
+    """A results page opened in a new tab sends a different sessionStorage key."""
+    r = client.post("/api/jobs", data={"file": (io.BytesIO(_scanned_letter_pdf(pages=1)), "scan.pdf"),
+                                       "job_type": "ocr", "mode": "both"},
+                    content_type="multipart/form-data", headers=_random_key_header())
+    body = r.get_json()
+    job = wait_for_job(client, body["job_id"], body["access_token"])
+    assert job["status"] == "completed", job
+    other_tab = _random_key_header()
+    for fmt in ("txt", "json", "pdf"):
+        d = client.get(f"/api/jobs/{body['job_id']}/download/{fmt}?token={body['access_token']}", headers=other_tab)
+        assert d.status_code == 200, (fmt, d.get_data(as_text=True))
+
+
+def test_text_only_mode_explains_missing_pdf(client):
+    r = client.post("/api/jobs", data={"file": (io.BytesIO(make_pdf(pages=1)), "doc.pdf"),
+                                       "job_type": "ocr", "mode": "text"},
+                    content_type="multipart/form-data")
+    body = r.get_json()
+    job = wait_for_job(client, body["job_id"], body["access_token"])
+    assert job["status"] == "completed", job
+    d = client.get(f"/api/jobs/{body['job_id']}/download/pdf?token={body['access_token']}")
+    assert d.status_code == 404
+    assert "Text Extraction Only" in d.get_json()["error"]
+    page = client.get(f"/results/{body['job_id']}?token={body['access_token']}").get_data(as_text=True)
+    assert "/download/pdf" not in page
+    assert "Text Extraction Only" in page
+
+
+def test_completed_status_waits_for_encryption():
+    import app as app_module
+
+    class Store:
+        def __init__(self):
+            self.updates = []
+
+        def update_job(self, job_id, **fields):
+            self.updates.append(fields)
+
+    store = Store()
+    deferred = app_module._DeferredCompletionStore(store, "job-1")
+    deferred.update_job("job-1", status="completed", pdf_path="/x.pdf", progress=100)
+    assert store.updates == [{"pdf_path": "/x.pdf", "progress": 100}]
+    deferred.release()
+    assert store.updates[-1] == {"status": "completed"}
+
+    store.updates.clear()
+    deferred.update_job("job-1", status="completed")
+    deferred.fail("boom")
+    deferred.release()
+    assert store.updates == [{"status": "failed", "error": "boom"}]
+
+
+def test_download_refuses_unfinished_job(client):
+    import sqlite3
+
+    from ocr_engine.config import Settings
+
+    r = client.post("/api/jobs", data={"file": (io.BytesIO(make_pdf(pages=1)), "doc.pdf"),
+                                       "job_type": "ocr", "mode": "text"},
+                    content_type="multipart/form-data")
+    body = r.get_json()
+    wait_for_job(client, body["job_id"], body["access_token"])
+    # Put it back to "running": downloads must be refused, not half-served.
+    with sqlite3.connect(Settings().db_path) as conn:
+        conn.execute("update jobs set status='running' where id=?", (body["job_id"],))
+    d = client.get(f"/api/jobs/{body['job_id']}/download/pdf?token={body['access_token']}")
+    assert d.status_code == 409
+
+
+def test_resolve_dpi():
+    from PIL import Image
+
+    from ocr_engine.ocr import _resolve_dpi
+
+    img = Image.new("L", (10, 10))
+    assert _resolve_dpi(img, 200) == 200
+    assert _resolve_dpi(img) == 300            # no DPI info
+    img.info["dpi"] = (1, 1)                   # what PDF renders often carry
+    assert _resolve_dpi(img) == 300
+    img.info["dpi"] = (150.0, 150.0)
+    assert _resolve_dpi(img) == 150

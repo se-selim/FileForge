@@ -37,6 +37,22 @@ let encryptionKeyPromise = getOrCreateEncryptionKey();
 // Returns extra headers for encryption — empty object if key unavailable (HTTP context).
 const encKeyHeaders = (encKey) => encKey ? { "X-Encryption-Key": encKey } : {};
 
+// Server-chosen name, e.g. `attachment; filename=scan_OCR.pdf` or
+// `attachment; filename*=UTF-8''scan%20%C3%A9_OCR.pdf`.
+const filenameFromDisposition = (header) => {
+  if (!header) return "";
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // fall through to the plain filename
+    }
+  }
+  const plain = /filename\s*=\s*("([^"]*)"|[^;]+)/.exec(header);
+  return plain ? (plain[2] ?? plain[1]).trim() : "";
+};
+
 const encryptedDownload = async (url, filename) => {
   const encKey = await encryptionKeyPromise;
   const resp = await fetch(url, {
@@ -49,7 +65,7 @@ const encryptedDownload = async (url, filename) => {
   const blob = await resp.blob();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = filename || "download";
+  a.download = filename || filenameFromDisposition(resp.headers.get("Content-Disposition")) || "download";
   document.body.appendChild(a);
   a.click();
   URL.revokeObjectURL(a.href);
@@ -61,8 +77,9 @@ document.addEventListener("click", async (e) => {
   const link = e.target.closest("a[href^='/api/jobs/']");
   if (!link || !link.href.includes("/download/")) return;
   e.preventDefault();
-  const filename = link.dataset.filename || link.textContent.trim() || "download";
-  await encryptedDownload(link.getAttribute("href"), filename);
+  // Without data-filename, use the name the server sends (it has the right
+  // extension); the link text ("Download PDF") would save a file with none.
+  await encryptedDownload(link.getAttribute("href"), link.dataset.filename || "");
 });
 
 // ============================================
@@ -276,17 +293,20 @@ const renderFiles = (files) => {
   });
 };
 
-const updateFilePillStatus = (index, status, jobId = null) => {
+const updateFilePillStatus = (index, status, jobId = null, accessToken = null) => {
   const pill = fileList?.querySelector(`[data-file-index="${index}"]`);
   if (pill) {
     const statusSpan = pill.querySelector(".file-status");
     if (statusSpan) {
-      if (status === "Done" && jobId) {
+      if (status === "Done" && jobId && accessToken) {
         const available = getAvailabilityForMode(lastJobMode);
+        const tokenQuery = `?token=${encodeURIComponent(accessToken)}`;
+        const link = (fmt, label) =>
+          `<a href="/api/jobs/${jobId}/download/${fmt}${tokenQuery}" class="file-download-link">${label}</a>`;
         const links = [];
-        if (available.txt) links.push(`<a href="/api/jobs/${jobId}/download/txt" class="file-download-link">TXT</a>`);
-        if (available.json) links.push(`<a href="/api/jobs/${jobId}/download/json" class="file-download-link">JSON</a>`);
-        if (available.pdf) links.push(`<a href="/api/jobs/${jobId}/download/pdf" class="file-download-link">PDF</a>`);
+        if (available.txt) links.push(link("txt", "TXT"));
+        if (available.json) links.push(link("json", "JSON"));
+        if (available.pdf) links.push(link("pdf", "PDF"));
         statusSpan.innerHTML = links.length > 0 ? links.join(" ") : "Done";
       } else {
         statusSpan.textContent = status;
@@ -344,6 +364,16 @@ const setActionState = (mode, jobId, accessToken, ready) => {
     downloadPdf.setAttribute("aria-disabled", isReady ? "false" : "true");
     downloadPdf.title = isReady ? "Download PDF" : getDisabledReason(mode, "pdf", false);
   });
+
+  // The disabled-button tooltip is easy to miss (and absent on touch), so say
+  // in the panel why there is no PDF after a Text Extraction Only run.
+  const hint = document.getElementById("downloadHint");
+  if (hint) {
+    hint.textContent = !available.pdf && ready && jobId
+      ? "Text Extraction Only doesn't create a PDF. To get a searchable (OCR'd) PDF, run the file again with OCRd PDF or OCR + Text Extraction."
+      : "";
+    hint.hidden = !hint.textContent;
+  }
 
   enable("copy", available.copy, (isReady) => {
     copyText.disabled = !isReady;
