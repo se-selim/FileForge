@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}Admin · {{ user.email }} | FileForge{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="static-page admin-page">
+    <h1>{{ user.name }}</h1>
+    {% include 'admin/_nav.html' %}
+    <div class="contact-form account-card">
+        <p><strong>Email:</strong> {{ user.email }}<br>
+        <strong>Role:</strong> {{ user.role }} <span class="muted">(admins come from the “SKSystems Admins” group)</span><br>
+        <strong>Status:</strong> {{ user.status }}<br>
+        <strong>News emails:</strong> {{ 'yes' if user.notify_updates else 'no' }}<br>
+        <strong>Joined:</strong> {{ user.created_at[:16]|replace('T', ' ') }} UTC<br>
+        <strong>Last sign-in:</strong> {{ (user.last_login_at or '—')[:16]|replace('T', ' ') }}<br>
+        <strong>SKSystems ID:</strong> <code>{{ user.sub }}</code></p>
+        <form method="post" class="admin-actions">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if user.status == 'active' %}
+            <button name="action" value="disable" onclick="return confirm('Block this user from FileForge accounts?')" class="btn-danger">Disable</button>
+            {% else %}
+            <button name="action" value="enable">Enable</button>
+            {% endif %}
+            {% if user.notify_updates %}
+            <button name="action" value="unsubscribe" class="btn ghost account-btn-plain">Unsubscribe from news</button>
+            {% else %}
+            <button name="action" value="subscribe" class="btn ghost account-btn-plain">Subscribe to news</button>
+            {% endif %}
+            <button name="action" value="delete" onclick="return confirm('Delete this user\'s FileForge data? Their SKSystems account stays.')" class="btn-danger">Delete FileForge data</button>
+        </form>
+        {% if account_url %}<p class="muted">To reset a password or delete the SKSystems account itself, use the SKSystems admin (Authentik).</p>{% endif %}
+    </div>
+    <h2>Conversions</h2>
+    <div class="history-table-wrap">
+        <table class="docs-table history-table">
+            <thead><tr><th>File</th><th>Type</th><th>Created</th></tr></thead>
+            <tbody>
+            {% for j in jobs %}<tr><td>{{ j.filename or '—' }}</td><td>{{ j.job_type or '—' }}</td><td>{{ j.created_at[:16]|replace('T', ' ') }}</td></tr>
+            {% else %}<tr><td colspan="3">None yet.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

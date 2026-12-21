@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Admin · Mail queue | FileForge{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="static-page admin-page">
+    <h1>Mail queue</h1>
+    {% include 'admin/_nav.html' %}
+    {% if not configured %}<div class="alert alert-error">SMTP is not configured, so emails are written to mail-outbox.log instead of being sent.</div>{% endif %}
+    <div class="stat-row">
+        <div class="stat"><span>{{ remaining }}/{{ limit }}</span>Left in 24 h</div>
+        <div class="stat"><span>{{ stats.queued or 0 }}</span>Queued</div>
+        <div class="stat"><span>{{ stats.sent or 0 }}</span>Sent (30 days)</div>
+        <div class="stat"><span>{{ stats.failed or 0 }}</span>Failed</div>
+    </div>
+    {% if stats.failed %}
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button name="action" value="retry">Retry failed</button></form>
+    {% endif %}
+    <div class="history-table-wrap">
+        <table class="docs-table history-table">
+            <thead><tr><th>To</th><th>Subject</th><th>Kind</th><th>Status</th><th>Queued</th><th>Sent</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+            <tr title="{{ r.last_error or '' }}"><td>{{ r.to_email }}</td><td>{{ r.subject }}</td><td>{{ r.channel }}</td>
+                <td><span class="history-status history-status--{{ {'sent':'completed','queued':'queued','failed':'failed'}[r.status] }}">{{ r.status }}</span></td>
+                <td>{{ r.created_at[:16]|replace('T', ' ') }}</td><td>{{ (r.sent_at or '')[:16]|replace('T', ' ') }}</td></tr>
+            {% else %}<tr><td colspan="6">No emails yet.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

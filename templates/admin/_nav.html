@@ -1,0 +1,6 @@
+<nav class="admin-tabs">
+    <a href="{{ url_for('admin.index') }}" class="{% if request.endpoint in ('admin.index', 'admin.user_detail') %}active{% endif %}">Users</a>
+    <a href="{{ url_for('admin.notify') }}" class="{% if request.endpoint == 'admin.notify' %}active{% endif %}">Notify users</a>
+    <a href="{{ url_for('admin.mail') }}" class="{% if request.endpoint == 'admin.mail' %}active{% endif %}">Mail queue</a>
+</nav>
+{% include 'partials/_flash.html' %}

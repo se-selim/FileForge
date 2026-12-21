@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-from flask import Flask, Response, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_compress import Compress
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -20,6 +20,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
+from accounts import Accounts
 from ocr_engine.audio_pipeline import process_audio_job
 from ocr_engine.cache import OcrCache
 from ocr_engine.cleanup import start_cleanup_thread
@@ -161,7 +162,7 @@ def create_app():
     app.secret_key = os.environ.get("SECRET_KEY", "fileforge-dev-key-change-in-production")
     if os.environ.get("FLASK_ENV") == "production" and app.secret_key == "fileforge-dev-key-change-in-production":
         raise RuntimeError("SECRET_KEY must be set in production. Set the SECRET_KEY environment variable.")
-    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=24)
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=int(os.environ.get("SESSION_DAYS", "30")))
     limiter = Limiter(_client_ip, app=app, storage_uri="memory://", default_limits=[])
     csrf = CSRFProtect(app)
     compress = Compress(app)
@@ -184,6 +185,7 @@ def create_app():
         return msg, 413
     ensure_dirs(settings.data_dir, settings.upload_dir, settings.result_dir)
     job_store = JobStore(settings.db_path)
+    accounts = Accounts(app, settings.data_dir, csrf=csrf, limiter=limiter)
     key_store = KeyStore()
     executor = ThreadPoolExecutor(max_workers=settings.worker_count)
     _job_futures = {}       # job_id -> Future
@@ -546,6 +548,7 @@ def create_app():
         if "my_jobs" not in session:
             session["my_jobs"] = []
         session["my_jobs"].append({"job_id": job_id, "token": access_token})
+        accounts.record_job(job_id, access_token, filename, options.get("job_type", ""))
         session.modified = True
 
         return jsonify(
@@ -578,6 +581,7 @@ def create_app():
             if "my_jobs" not in session:
                 session["my_jobs"] = []
             session["my_jobs"].append({"job_id": job_id, "token": access_token})
+            accounts.record_job(job_id, access_token, "webpage.pdf", options.get("job_type", ""))
             session.modified = True
             return jsonify({"job_id": job_id, "access_token": access_token, "status": "queued"})
 
@@ -703,6 +707,7 @@ def create_app():
         if "my_jobs" not in session:
             session["my_jobs"] = []
         session["my_jobs"].append({"job_id": job_id, "token": access_token})
+        accounts.record_job(job_id, access_token, first_filename, options.get("job_type", ""))
         session.modified = True
 
         return jsonify({"job_id": job_id, "access_token": access_token, "status": "queued"})
@@ -752,7 +757,16 @@ def create_app():
 
     @app.route("/api/history", methods=["DELETE"])
     def clear_history():
-        my_jobs_data = session.get("my_jobs", [])
+        my_jobs_data = list(session.get("my_jobs", []))
+        user = g.get("user")
+        if user:
+            seen = {j["job_id"] for j in my_jobs_data}
+            my_jobs_data += [
+                {"job_id": r["job_id"], "token": r["token"]}
+                for r in accounts.store.list_user_jobs(user["id"], limit=10000)
+                if r["job_id"] not in seen
+            ]
+            accounts.store.delete_user_jobs(user["id"])
         if not my_jobs_data:
             session["my_jobs"] = []
             return jsonify({"cleared": 0})
@@ -928,14 +942,25 @@ def create_app():
     @app.route("/history")
     def history():
         # Only show jobs from current session
-        my_jobs_data = session.get("my_jobs", [])
+        # Jobs from this browser session, plus (when signed in) the account's jobs.
+        my_jobs_data = list(session.get("my_jobs", []))
+        user = g.get("user")
+        expired = []
+        if user:
+            seen = {j["job_id"] for j in my_jobs_data}
+            for row in accounts.store.list_user_jobs(user["id"]):
+                if row["job_id"] not in seen:
+                    my_jobs_data.append({"job_id": row["job_id"], "token": row["token"], "row": row})
         jobs = []
         for job_data in my_jobs_data:
             job = job_store.get_job(job_data["job_id"], access_token=job_data["token"])
             if job:
                 job["token"] = job_data["token"]  # Include token for links
                 jobs.append(job)
-        return render_template("history.html", jobs=jobs)
+            elif job_data.get("row"):
+                expired.append(job_data["row"])
+        jobs.sort(key=lambda j: j.get("created_at") or "", reverse=True)
+        return render_template("history.html", jobs=jobs, expired_jobs=expired[:50])
 
     @app.route("/docs")
     def docs():
