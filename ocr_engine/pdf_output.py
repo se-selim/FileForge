@@ -26,7 +26,7 @@ def write_text_pdf(output_path, title, text):
     pdf.save()
 
 
-def write_ocr_pdf_from_images(output_path, title, images, page_texts, page_pdf_bytes=None):
+def write_ocr_pdf_from_images(output_path, title, images, page_texts, page_pdf_bytes=None, dpi=None):
     """Create a PDF with images and overlaid OCR text.
     
     Args:
@@ -34,6 +34,9 @@ def write_ocr_pdf_from_images(output_path, title, images, page_texts, page_pdf_b
         title: PDF document title
         images: List of PIL Image objects
         page_texts: List of text strings (one per page/image)
+        page_pdf_bytes: Optional per-page searchable PDFs from Tesseract
+        dpi: Resolution the images were rendered at; sets the page size of
+             pages built here (defaults to the image's own DPI, else 300)
     """
     import logging
     logger = logging.getLogger(__name__)
@@ -59,11 +62,28 @@ def write_ocr_pdf_from_images(output_path, title, images, page_texts, page_pdf_b
             except Exception:
                 logger.warning(f"Page {index + 1}: Failed to use Tesseract PDF bytes, falling back to overlay")
 
+        if image is None:
+            # Image already released (its Tesseract page should have been used)
+            logger.error(f"Page {index + 1}: no Tesseract PDF and no image; page skipped")
+            continue
+
         # Ensure image is in compatible mode
         if image.mode not in ("RGB", "L"):
             image = image.convert("RGB")
         
-        width, height = image.size
+        px_width, px_height = image.size
+        page_dpi = dpi
+        if not page_dpi:
+            info_dpi = (image.info or {}).get("dpi")
+            try:
+                page_dpi = float(info_dpi[0]) if info_dpi else None
+            except (TypeError, ValueError, IndexError):
+                page_dpi = None
+        if not page_dpi or page_dpi < 70:
+            page_dpi = 300
+        # Page size in points (1/72 inch), not pixels
+        width = px_width * 72.0 / page_dpi
+        height = px_height * 72.0 / page_dpi
         
         # Create a buffer for the image-only PDF
         image_buffer = io.BytesIO()

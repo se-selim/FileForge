@@ -43,7 +43,7 @@
                         <span class="docs-step-num">2</span>
                         <div>
                             <h4>Upload your file</h4>
-                            <p>Drag and drop or click to browse. Files up to <strong>25 MB</strong> are accepted.</p>
+                            <p>Drag and drop or click to browse. Files up to <strong>{{ max_file_mb }} MB</strong> are accepted.</p>
                         </div>
                     </div>
                     <div class="docs-step">
@@ -385,7 +385,7 @@
 
                 <div class="docs-limits-grid">
                     <div class="docs-limit-card">
-                        <div class="docs-limit-value">25 MB</div>
+                        <div class="docs-limit-value">{{ max_file_mb }} MB</div>
                         <div class="docs-limit-label">Max file size</div>
                         <p>Configurable via <code>MAX_FILE_MB</code></p>
                     </div>

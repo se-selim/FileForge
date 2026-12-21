@@ -5,7 +5,7 @@ import queue as _queue
 import threading as _threading
 import traceback
 import logging
-from concurrent.futures import ThreadPoolExecutor as _PageExecutor, as_completed as _as_completed
+from concurrent.futures import FIRST_COMPLETED as _FIRST_COMPLETED, ThreadPoolExecutor as _PageExecutor, wait as _wait
 
 from .cache import OcrCache, hash_file, hash_image, hash_options, _PAGE_OPTS_KEYS, _FILE_OPTS_KEYS
 from .ocr import open_image, run_tesseract
@@ -22,13 +22,13 @@ def _ocr_page_task(args):
 
     Args:
         args: tuple of (idx, image, engine, lang, psm, oem, preprocess, deskew,
-                        cache, page_opts_hash)
+                        cache, page_opts_hash, dpi)
               cache and page_opts_hash may both be None when caching is disabled.
 
     Returns:
         tuple of (idx, ocr_result_dict, error_msg_or_None)
     """
-    idx, image, engine, lang, psm, oem, preprocess, deskew, cache, page_opts_hash = args
+    idx, image, engine, lang, psm, oem, preprocess, deskew, cache, page_opts_hash, dpi = args
 
     # ── Page cache check ──────────────────────────────────────────────────────
     image_hash = None
@@ -44,7 +44,7 @@ def _ocr_page_task(args):
     local_result = {"errors": local_errors}
     ocr_text = _run_ocr_engine(
         image, engine, local_result,
-        lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew,
+        lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew, dpi=dpi,
     )
     error_msg = local_errors[0] if local_errors else None
 
@@ -261,12 +261,15 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
             # ── Producer thread: render pages and push onto a bounded queue ──
             # This lets OCR workers start on page 1 while pages 2-N are still
             # being rendered, overlapping rendering and OCR work.
-            render_q: _queue.Queue = _queue.Queue(maxsize=batch_size * 2)
+            # Small render batches and a short queue keep memory bounded: each
+            # 300 DPI page is ~25 MB as a PIL image.
+            render_batch = max(1, min(batch_size, 4))
+            render_q: _queue.Queue = _queue.Queue(maxsize=max(4, page_workers * 2))
 
             def _render_producer():
                 try:
                     if _is_pdf(file_path):
-                        for img in _pdf_to_images_generator(file_path, batch_size=batch_size, dpi=job_dpi):
+                        for img in _pdf_to_images_generator(file_path, batch_size=render_batch, dpi=job_dpi):
                             render_q.put(img)
                     elif _is_image(file_path):
                         render_q.put(open_image(file_path))
@@ -287,24 +290,64 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
             )
 
             # ── Consumer: submit OCR tasks as rendered images arrive ─────────
-            ocr_images: list = []
+            # Only a few pages are held in memory at once: submission waits
+            # while `max_in_flight` pages are being OCR'd, and a page's image
+            # is dropped as soon as Tesseract has produced its searchable PDF
+            # page (the image is only needed for the overlay fallback). Keeping
+            # every 300 DPI page image until the end used ~50 MB per page, so
+            # a large scan could exhaust the container's memory.
+            ocr_images: list = []      # per page: PIL image, or None once not needed
             ocr_page_pdfs: list = []
             page_results: dict = {}   # idx -> (ocr_text_dict, error_msg)
             completed_count = 0
             render_error = None
+            cancelled = False
+            max_in_flight = max(2, page_workers * 2)
+
+            def _collect(future, idx):
+                nonlocal completed_count
+                try:
+                    _idx, ocr_text, error_msg = future.result()
+                except Exception as exc:
+                    error_msg = f"Page {idx} OCR failed: {exc}"
+                    ocr_text = {"text": "", "engine": ocr_engine, "detail": {"error": str(exc)}}
+
+                page_results[idx] = (ocr_text, error_msg)
+                if error_msg:
+                    result["errors"].append(error_msg)
+                if (ocr_text.get("detail") or {}).get("tesseract_pdf"):
+                    ocr_images[idx - 1] = None
+
+                completed_count += 1
+                expected = max(total_pages, len(ocr_images))
+                progress = int((completed_count / expected) * 100) if expected else 0
+                job_store.update_job(job_id, progress=min(progress, 99))
+                logger.info("OCR page %d/%d done (%d completed)", idx, expected, completed_count)
+
+                if completed_count % 10 == 0:
+                    gc.collect()
 
             with _PageExecutor(max_workers=page_workers) as page_exec:
-                futures: dict = {}
+                pending: dict = {}
                 submitted_idx = 1
 
-                # Drain the render queue, submitting OCR futures as pages arrive
+                def _drain(block_until_below):
+                    """Collect finished pages; block until fewer than N remain."""
+                    nonlocal cancelled
+                    while pending and (len(pending) >= block_until_below or any(f.done() for f in pending)):
+                        done, _ = _wait(list(pending), return_when=_FIRST_COMPLETED)
+                        for future in done:
+                            _collect(future, pending.pop(future))
+                        if cancel_event and cancel_event.is_set():
+                            cancelled = True
+                            return
+
                 while True:
                     item = render_q.get()
                     if item is None:          # sentinel — rendering complete
                         break
                     if isinstance(item, Exception):
                         render_error = item   # handle after the loop
-                        # Drain remaining items so the producer can finish
                         while render_q.get() is not None:
                             pass
                         break
@@ -312,9 +355,28 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
                     args = (
                         submitted_idx, item, ocr_engine, lang,
                         psm, oem, preprocess, is_scanned, cache, page_opts_hash,
+                        # Pages rendered from a PDF are job_dpi; uploaded images
+                        # carry their own DPI (None lets run_tesseract read it).
+                        job_dpi if _is_pdf(file_path) else None,
                     )
-                    futures[page_exec.submit(_ocr_page_task, args)] = submitted_idx
+                    pending[page_exec.submit(_ocr_page_task, args)] = submitted_idx
                     submitted_idx += 1
+                    del item, args
+                    _drain(max_in_flight)
+                    if cancelled:
+                        break
+
+                if not cancelled:
+                    _drain(1)  # wait for every remaining page
+
+                if cancelled or (cancel_event and cancel_event.is_set()):
+                    logger.info("Job %s cancelled during parallel OCR", job_id)
+                    for future in pending:
+                        future.cancel()
+                    # Let the producer finish so its thread exits
+                    while render_error is None and render_q.get() is not None:
+                        pass
+                    return
 
                 if render_error is not None:
                     err_str = str(render_error)
@@ -333,41 +395,14 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
                 # Now exact page count is known
                 total_pages = len(ocr_images) or total_pages
 
-                for future in _as_completed(futures):
-                    if cancel_event and cancel_event.is_set():
-                        logger.info("Job %s cancelled during parallel OCR", job_id)
-                        for f in futures:
-                            f.cancel()
-                        return
-
-                    try:
-                        idx, ocr_text, error_msg = future.result()
-                    except Exception as exc:
-                        idx = futures[future]
-                        error_msg = f"Page {idx} OCR failed: {exc}"
-                        ocr_text = {"text": "", "engine": ocr_engine, "detail": {"error": str(exc)}}
-
-                    page_results[idx] = (ocr_text, error_msg)
-                    if error_msg:
-                        result["errors"].append(error_msg)
-
-                    completed_count += 1
-                    progress = int((completed_count / total_pages) * 100) if total_pages else 0
-                    job_store.update_job(job_id, progress=progress)
-                    logger.info(
-                        "OCR page %d/%d done (%d completed)", idx, total_pages, completed_count
-                    )
-
-                    if total_pages > 50 and completed_count % 10 == 0:
-                        gc.collect()
-                        logger.info("Memory cleanup after %d completed pages", completed_count)
-
             render_thread.join(timeout=5)  # ensure producer has exited cleanly
 
-            # Reassemble pages in document order
+            # Reassemble pages in document order (images stay aligned with pages)
+            page_images: list = []
             for idx in range(1, total_pages + 1):
                 if idx not in page_results:
                     continue
+                page_images.append(ocr_images[idx - 1] if idx <= len(ocr_images) else None)
                 ocr_text, _ = page_results[idx]
                 page_detail = ocr_text.get("detail", {}) or {}
                 page_pdf_bytes = page_detail.get("tesseract_pdf")
@@ -396,9 +431,10 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
                 result,
                 settings.result_dir,
                 job_id,
-                ocr_images,
-                ocr_page_pdfs if ocr_images else None,
+                page_images,
+                ocr_page_pdfs if page_images else None,
                 generate_pdf=True,
+                dpi=job_dpi if _is_pdf(file_path) else None,
             )
         
         else:
@@ -432,7 +468,7 @@ def process_job(job_id, file_path, options, settings, job_store, cancel_event=No
         )
 
 
-def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess="standard", deskew=True):
+def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess="standard", deskew=True, dpi=None):
     """Run OCR engine on an image with error handling and logging.
 
     Args:
@@ -453,7 +489,7 @@ def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess=
 
         if engine != "tesseract":
             raise ValueError(f"Unsupported OCR engine: {engine}")
-        ocr_result = run_tesseract(image, lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew)
+        ocr_result = run_tesseract(image, lang=lang, psm=psm, oem=oem, preprocess=preprocess, deskew=deskew, dpi=dpi)
         
         result_dict = ocr_result.__dict__
         logger.info(f"OCR completed. Engine: {engine}, Text length: {len(result_dict['text'])}, "
@@ -467,7 +503,7 @@ def _run_ocr_engine(image, engine, result, lang="eng", psm=6, oem=1, preprocess=
         return {"text": "", "engine": engine, "detail": {"error": str(exc)}}
 
 
-def _persist_result(result, result_dir, job_id, ocr_images, ocr_page_pdfs=None, generate_pdf=True):
+def _persist_result(result, result_dir, job_id, ocr_images, ocr_page_pdfs=None, generate_pdf=True, dpi=None):
     """Save job results to disk.
     
     Args:
@@ -505,6 +541,7 @@ def _persist_result(result, result_dir, job_id, ocr_images, ocr_page_pdfs=None, 
                     ocr_images,
                     page_texts,
                     ocr_page_pdfs,
+                    dpi=dpi,
                 )
             else:
                 # No images available - skip PDF generation

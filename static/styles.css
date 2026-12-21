@@ -747,6 +747,13 @@ button:disabled {
   opacity: 0.5;
 }
 
+.download-hint {
+  margin: 10px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: #b45309;
+}
+
 .ghost {
   background: #eef1fb;
   color: var(--ink);

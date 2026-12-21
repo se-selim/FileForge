@@ -52,7 +52,7 @@
                         <div class="drop-icon">&#11014;</div>
                         <div>
                             <h3>Click to upload or drag and drop</h3>
-                            <p>Supported: PDF, PNG, JPG, TIFF (Max 25MB)</p>
+                            <p>Supported: PDF, PNG, JPG, TIFF (Max {{ max_file_mb }} MB)</p>
                         </div>
                         <input type="file" id="fileInput" name="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple>
                     </div>
@@ -155,6 +155,7 @@
                     <a class="ghost btn" id="downloadPdf" href="#" aria-disabled="true">Download PDF</a>
                     <button class="primary" id="copyText">Copy text</button>
                 </div>
+                <p id="downloadHint" class="download-hint" role="status" hidden></p>
                 <div style="margin-top:10px;">
                     <button id="stopOcrJobs" class="ghost btn" style="display:none;color:#dc2626;border-color:#dc2626;">Stop Jobs</button>
                 </div>
@@ -172,7 +173,7 @@
                         <div class="drop-icon">&#11014;</div>
                         <div>
                             <h3>Click to upload or drag and drop</h3>
-                            <p>200+ formats: PNG, JPG, WebP, HEIC, RAW, PSD, SVG... (Max 25MB)</p>
+                            <p>200+ formats: PNG, JPG, WebP, HEIC, RAW, PSD, SVG... (Max {{ max_file_mb }} MB)</p>
                         </div>
                         <input type="file" id="imageFileInput" name="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.gif,.heic,.heif,.avif,.jxl,.svg,.eps,.pdf,.psd,.xcf,.nef,.cr2,.cr3,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.raw,.hdr,.exr,.tga,.ico" multiple>
                     </div>
@@ -304,7 +305,7 @@
                         <div class="drop-icon">&#11014;</div>
                         <div>
                             <h3>Click to upload or drag and drop</h3>
-                            <p>Audio: MP3, WAV, FLAC, AAC, OGG, M4A... Video: MP4, MKV, AVI, MOV... (Max 25MB)</p>
+                            <p>Audio: MP3, WAV, FLAC, AAC, OGG, M4A... Video: MP4, MKV, AVI, MOV... (Max {{ max_file_mb }} MB)</p>
                         </div>
                         <input type="file" id="audioFileInput" name="file" accept=".mp3,.wav,.flac,.ogg,.oga,.opus,.aac,.m4a,.wma,.amr,.ac3,.aiff,.aifc,.aif,.mp2,.au,.m4b,.voc,.weba,.alac,.caf,.mpc,.mogg,.mp4,.mkv,.avi,.mov,.webm,.ts,.mts,.m2ts,.wmv,.mpg,.mpeg,.flv,.f4v,.vob,.m4v,.3gp,.3g2,.mxf,.ogv,.rm,.rmvb,.divx" multiple>
                     </div>
@@ -392,7 +393,7 @@
                         <div class="drop-icon">&#11014;</div>
                         <div>
                             <h3>Click to upload or drag and drop</h3>
-                            <p>Supported: MP4, MKV, WebM, AVI, MOV, WMV, FLV, GIF... (Max 25MB)</p>
+                            <p>Supported: MP4, MKV, WebM, AVI, MOV, WMV, FLV, GIF... (Max {{ max_file_mb }} MB)</p>
                         </div>
                         <input type="file" id="videoFileInput" name="file" accept=".mkv,.mp4,.webm,.avi,.wmv,.mov,.gif,.mts,.ts,.m2ts,.mpg,.mpeg,.flv,.f4v,.vob,.m4v,.3gp,.3g2,.mxf,.ogv,.rm,.rmvb,.h264,.divx,.swf,.amv,.asf,.nut" multiple>
                     </div>
@@ -480,7 +481,7 @@
                         <div class="drop-icon">&#11014;</div>
                         <div>
                             <h3>Click to upload or drag and drop</h3>
-                            <p>Supported: DOCX, DOC, MD, HTML, RTF, CSV, EPUB, ODT... (Max 25MB)</p>
+                            <p>Supported: DOCX, DOC, MD, HTML, RTF, CSV, EPUB, ODT... (Max {{ max_file_mb }} MB)</p>
                         </div>
                         <input type="file" id="documentFileInput" name="file" accept=".docx,.doc,.md,.html,.htm,.rtf,.csv,.tsv,.json,.rst,.epub,.odt,.docbook,.xml,.txt" multiple>
                     </div>
@@ -614,7 +615,7 @@
                         <div class="drop-icon">&#11014;</div>
                         <div>
                             <h3>Click to upload or drag and drop</h3>
-                            <p id="pdfDropzoneHint">Upload 2 or more PDF files to merge (Max 25MB each)</p>
+                            <p id="pdfDropzoneHint">Upload 2 or more PDF files to merge (Max {{ max_file_mb }} MB each)</p>
                         </div>
                         <input type="file" id="pdfFileInput" name="files" accept=".pdf" multiple>
                     </div>

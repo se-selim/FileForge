@@ -26,7 +26,35 @@ def _load_tesseract():
     return pytesseract
 
 
-def run_tesseract(image, lang="eng", psm=6, oem=1, preprocess="standard", deskew=True):
+_DEFAULT_DPI = 300
+
+
+def _resolve_dpi(image, dpi=None):
+    """Pick the resolution to tell Tesseract the image was scanned at.
+
+    Tesseract sizes each page of its PDF from the image's pixel size divided
+    by this DPI. Images rendered from a PDF arrive with no (or a 1x1) DPI, and
+    the preprocessing round-trip can drop it too; Tesseract then assumes
+    70 DPI and writes pages about four times too big (e.g. 36 x 47 inches for
+    a letter page rendered at 300 DPI).
+    """
+    if dpi:
+        try:
+            dpi = int(dpi)
+        except (TypeError, ValueError):
+            dpi = None
+    if not dpi:
+        info_dpi = (getattr(image, "info", None) or {}).get("dpi")
+        try:
+            dpi = int(round(float(info_dpi[0]))) if info_dpi else None
+        except (TypeError, ValueError, IndexError):
+            dpi = None
+    if not dpi or dpi < 70 or dpi > 2400:
+        dpi = _DEFAULT_DPI
+    return dpi
+
+
+def run_tesseract(image, lang="eng", psm=6, oem=1, preprocess="standard", deskew=True, dpi=None):
     """Run Tesseract OCR on an image using a single subprocess call.
 
     Tesseract is invoked once with pdf+hocr+txt output types, producing all
@@ -40,12 +68,15 @@ def run_tesseract(image, lang="eng", psm=6, oem=1, preprocess="standard", deskew
         oem: OCR engine mode (default: 1 — LSTM neural net only)
         preprocess: Preprocessing profile ("none", "standard", "aggressive")
         deskew: Whether to apply deskew correction (disable for digital PDFs)
+        dpi: Resolution the image was rendered/scanned at (sets the PDF page size)
 
     Returns:
         OcrResult with extracted text
     """
     pytesseract = _load_tesseract()
 
+    # Read the DPI before preprocessing, which can lose image.info
+    dpi = _resolve_dpi(image, dpi)
     image = preprocess_for_ocr(image, profile=preprocess, deskew=deskew)
 
     # Resolve the configured tesseract binary path (respects pytesseract.pytesseract.tesseract_cmd)
@@ -57,7 +88,7 @@ def run_tesseract(image, lang="eng", psm=6, oem=1, preprocess="standard", deskew
         img_path = os.path.join(tmpdir, "input.tiff")
         out_base = os.path.join(tmpdir, "output")
 
-        image.save(img_path, format="TIFF")
+        image.save(img_path, format="TIFF", dpi=(dpi, dpi))
 
         # Single subprocess: generate txt + pdf + hocr in one pass
         cmd = [
@@ -65,6 +96,7 @@ def run_tesseract(image, lang="eng", psm=6, oem=1, preprocess="standard", deskew
             "-l", lang,
             "--oem", str(oem),
             "--psm", str(psm),
+            "--dpi", str(dpi),
             "pdf", "hocr", "txt",
         ]
         subprocess.run(cmd, capture_output=True, check=False)
